@@ -36,10 +36,10 @@ function rowsOf(response) {
 
 function functionError(error) {
   const message = error?.response?.data?.message || error?.message || 'Route action failed.';
-  const wrapped = new Error(message);
-  wrapped.status = error?.response?.status;
-  wrapped.response = error?.response;
-  return wrapped;
+  return Object.assign(new Error(message), {
+    status: error?.response?.status,
+    response: error?.response,
+  });
 }
 
 /**
