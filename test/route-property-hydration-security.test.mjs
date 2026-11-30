@@ -114,6 +114,7 @@ function loadHandler({
   const sandbox = {
     createClientFromRequest: () => base44,
     neon: () => sql,
+    resolveTeamLeadAccess: async () => null,
     Deno: {
       env: { get: () => databaseUrl },
       serve: (candidate) => { handler = candidate; },

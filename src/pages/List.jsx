@@ -6,6 +6,7 @@ import { startOfDay, subDays } from 'date-fns';
 import { buildLogsByAddress, withDerivedStatus } from '@/components/logic/routePropertyStatus';
 import { hydrateRoutesForMap } from '@/components/logic/routeHydration';
 import { isManagerAccount } from '@/lib/roles';
+import { isTeamLeadUser } from '@/lib/teamLeadMode';
 import { withReadDeadline } from '@/lib/readRequest';
 import {
     ANALYTICS_APPOINTMENT_FIELDS,
@@ -129,7 +130,8 @@ export default function ListPage() {
     const currentTeamMemberIds = teamMemberData.allIds || [];
     const myRepIds = [...new Set([user?.id, ...currentTeamMemberIds].filter(Boolean))];
     const myRepIdsKey = myRepIds.join(',');
-    const managerAnalytics = isManagerAccount(user);
+    // A Team Lead sees the same team results as the manager (Nick, Nov 2026).
+    const managerAnalytics = isManagerAccount(user) || isTeamLeadUser(user);
     const { data: salesTeamMembersRaw = [], isLoading: salesMembersLoading } = useQuery({
         queryKey: ['teamMembers', 'salesManager', tenantManagerId, userEmail],
         queryFn: async () => {
@@ -165,14 +167,14 @@ export default function ListPage() {
             const filters = [];
             let tenantFilter = null;
             if (myRepIds.length > 0) filters.push({ assigned_to: myRepIds });
-            if (isManagerAccount(user)) {
+            if (managerAnalytics) {
                 if (tenantManagerId) filters.push(tenantFilter = { manager_id: tenantManagerId });
                 if (user?.email) filters.push({ created_by: user.email });
             }
             const isVisible = (route) => {
                 const assignedToMe = route.assigned_to && myRepIds.includes(route.assigned_to);
                 if (assignedToMe && (!route.manager_id || recordBelongsToCurrentAccount(route, user))) return true;
-                return isManagerAccount(user) && recordBelongsToCurrentAccount(route, user);
+                return managerAnalytics && recordBelongsToCurrentAccount(route, user);
             };
             // The tenant read holds nearly every route; the overlapping reads
             // ask only for scope fields and fill in what it missed by id.

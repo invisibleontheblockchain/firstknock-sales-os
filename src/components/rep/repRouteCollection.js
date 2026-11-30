@@ -1,4 +1,5 @@
 import { isManagerAccount } from '../../lib/roles.js';
+import { isTeamLeadUser } from '../../lib/teamLeadMode.js';
 
 const DEFAULT_ROUTE_PAGE_SIZE = 200;
 const DEFAULT_ROUTE_MAX_PAGES = 50;
@@ -32,8 +33,12 @@ function routeKey(route = {}, index = 0) {
 export function buildRepRouteScope(user, teamMemberMatches = []) {
   const userId = normalizeId(user?.id);
   const userEmail = normalizeEmail(user?.email || user?.data?.email);
-  const managerAccount = isManagerAccount(user);
-  let managerId = managerAccount
+  const ownManagerAccount = isManagerAccount(user);
+  // A Team Lead sees their manager's whole workspace, like the manager does;
+  // the teamLeadRoutes gateway enforces that server-side.
+  const teamLead = !ownManagerAccount && isTeamLeadUser(user);
+  const managerAccount = ownManagerAccount || teamLead;
+  let managerId = ownManagerAccount
     ? userId
     : normalizeId(user?.team_manager_id || user?.data?.team_manager_id);
 
@@ -65,6 +70,7 @@ export function buildRepRouteScope(user, teamMemberMatches = []) {
     userEmail,
     managerId: managerId || null,
     managerAccount,
+    teamLead,
     primaryTeamMember,
     teamMemberIds,
     assigneeIds,

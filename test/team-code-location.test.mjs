@@ -10,9 +10,9 @@ test('the Team header shows no team-code banner, for any role', () => {
     assert.ok(header.length > 0);
     assert.doesNotMatch(header, /Team Code:/);
     assert.doesNotMatch(header, /Team code copied/);
-    // The header still has its team filter, Switch Role and Add Rep.
+    // The header still has its team filter, Team Leads and Add Rep.
     assert.match(header, /All Teams/);
-    assert.match(header, /Switch Role/);
+    assert.match(header, /Team Leads/);
     assert.match(header, /Add Rep/);
 });
 

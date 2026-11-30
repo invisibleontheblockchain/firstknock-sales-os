@@ -1,5 +1,6 @@
 import { createClient } from '@base44/sdk';
 import { appParams } from '@/lib/app-params';
+import { installTeamLeadRouteGateway } from '@/lib/teamLeadMode';
 
 const { appId, token, appBaseUrl } = appParams;
 
@@ -13,6 +14,9 @@ export const base44 = createClient({
   requiresAuth: false,
   appBaseUrl
 });
+
+// Team Leads read and write team routes through a verified backend gateway.
+installTeamLeadRouteGateway(base44);
 
 if (typeof window !== 'undefined') {
   /** @type {Window & { base44?: unknown }} */ (window).base44 = base44;

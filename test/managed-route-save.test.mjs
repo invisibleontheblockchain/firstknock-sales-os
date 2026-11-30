@@ -46,7 +46,7 @@ function harness({ actor = manager, stored = actor, member = null, job = null, r
   } } };
   let handler;
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(compiled.replace(/^import .*;\s*$/gm, ''), {
+  vm.runInNewContext(compiled.replace(/^import .*;\s*$/gm, ''), { resolveTeamLeadAccess: async () => null,
     createClientFromRequest: () => client, loadAuthoritativeUser, isPrecisionJob, precisionJobBelongsToSubject, isValidRoutePoint, isRepAccount, tenantManagerId,
     Response, crypto, Client, console: { error() {}, warn() {} }, Deno: { env: { get: () => 'postgresql://test' }, serve: callback => { handler = callback; } },
   });

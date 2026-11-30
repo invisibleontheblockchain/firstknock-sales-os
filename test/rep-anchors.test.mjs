@@ -60,7 +60,7 @@ function setup({ actor = 'manager', base = home, auto = true, verified = true, p
     } } };
     const source = ts.transpileModule(read('base44/functions/manageRepAnchors/entry.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText.replace(/^import .*;\s*$/gm, '');
     let handler;
-    vm.runInNewContext(source, { createClientFromRequest: () => client, isValidRoutePoint, optimizeAnchoredStreetRoute, calculateRouteDistanceMiles,
+    vm.runInNewContext(source, { resolveTeamLeadAccess: async () => null, createClientFromRequest: () => client, isValidRoutePoint, optimizeAnchoredStreetRoute, calculateRouteDistanceMiles,
         // The background road search the anchor change queues.
         enqueueRouteOptimizationJob: async (_service, job) => { queued.push(job); return { id: `job${queued.length}` }; },
         console: { error() {}, warn() {} }, Request, Response, Deno: { serve: fn => { handler = fn; } } });

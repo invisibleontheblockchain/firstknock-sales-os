@@ -14,7 +14,8 @@ import { FOLLOW_UP_STATUSES, getRouteOutcomeStats, getRerunHashes, getRerunPrope
 import { base44 } from '@/api/base44Client';
 import RouteAnchorSettings from '@/components/map/RouteAnchorSettings';
 import { mergeAnchoredRoute } from '@/lib/routeAnchorState';
-import { isManagerAccount } from '@/lib/roles';
+import { getManagerIdForAccount, isManagerAccount } from '@/lib/roles';
+import { isTeamLeadUser } from '@/lib/teamLeadMode';
 import { useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuCheckboxItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { OptimizeRouteChoices, OptimizeRouteTrigger } from './OptimizeRouteInline';
@@ -303,7 +304,8 @@ export default function MapToolbar({
       route_origin_mode: 'none',
       assigned_to: activeRoute.assigned_to || user.id,
       assigned_to_name: activeRoute.assigned_to_name || user.full_name || 'Me',
-      manager_id: user.id
+      // A Team Lead saves into their manager's workspace.
+      manager_id: isTeamLeadUser(user) ? getManagerIdForAccount(user) : user.id
     });
     queryClient.invalidateQueries({ queryKey: ['savedRoutes'] });
     setActiveRoute((prev) => prev ? { ...prev, name: routeName } : prev);
@@ -370,7 +372,7 @@ export default function MapToolbar({
   const isCompletedRoute = activeRoute?.status === 'COMPLETED';
   const assignedTeamMember = teamMembers.find(member => activeRoute?.assigned_to
     && (member.id === activeRoute.assigned_to || member.user_id === activeRoute.assigned_to));
-  const canManageRepAnchor = isManagerAccount(user) && !isCompletedRoute
+  const canManageRepAnchor = (isManagerAccount(user) || isTeamLeadUser(user)) && !isCompletedRoute
     && !!assignedTeamMember && !routeBelongsToActingUser(activeRoute, user, teamMembers);
   const selectedAssigneeId = activeRoute?.assigned_to
     ? routeBelongsToActingUser(activeRoute, user, teamMembers)

@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -101,7 +102,6 @@ export default function AdminTeam() {
     const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
     const [newTeamName, setNewTeamName] = useState('');
     const [isRoleSwitchOpen, setIsRoleSwitchOpen] = useState(false);
-    const [roleSwitchMemberId, setRoleSwitchMemberId] = useState('');
 
     // --- Queries ---
     const { data: user, isLoading: userLoading } = useQuery({
@@ -288,16 +288,18 @@ export default function AdminTeam() {
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ['inviteCodes'] })
     });
 
-    const promoteMemberMutation = useMutation({
-        mutationFn: async (member) => base44.functions.invoke('promoteTeamMemberToManager', { teamMemberId: member.id }),
-        onSuccess: () => {
+    // Team Lead keeps a rep on this team (their work stays in this workspace)
+    // and lets them see the team map and results and build, edit and assign
+    // routes. The old "switch to manager" moved a rep into a separate company
+    // workspace, which is never what a manager means by promoting a rep.
+    const setTeamLeadMutation = useMutation({
+        mutationFn: async ({ member, enable }) => base44.functions.invoke('setTeamLead', { team_member_id: member.id, team_lead: enable }),
+        onSuccess: (_response, { member, enable }) => {
             queryClient.invalidateQueries({ queryKey: ['teamMembers'] });
-            setIsRoleSwitchOpen(false);
-            setRoleSwitchMemberId('');
-            toast.success("Rep upgraded to manager.");
+            toast.success(enable ? `${member.name} is now a Team Lead.` : `${member.name} is no longer a Team Lead.`);
         },
         onError: (error) => {
-            toast.error(error?.response?.data?.error || error?.message || "Failed to switch role");
+            toast.error(error?.response?.data?.error || error?.message || "Failed to change Team Lead access");
         }
     });
 
@@ -388,8 +390,7 @@ export default function AdminTeam() {
         };
     }, [teamTotals, performanceByMemberId]);
 
-    const roleSwitchCandidates = filteredTeamMembers.filter(member => !member.isManagerSelf && member.role !== 'manager');
-    const selectedRoleSwitchMember = roleSwitchCandidates.find(member => member.id === roleSwitchMemberId);
+    const roleSwitchCandidates = filteredTeamMembers.filter(member => !member.isManagerSelf && !member.isTeamManager && member.role !== 'manager');
 
     const teamToolsUnlocked = canManageTeam
         ? (isOwnerAccount(user) || user?.subscription_status === 'active' || user?.subscription_status === 'trialing')
@@ -702,38 +703,48 @@ export default function AdminTeam() {
                     </div>
                     {/* Team codes live under the Codes tab only, not in this header. */}
                     <div className={`${canManageTeam ? 'flex' : 'hidden'} w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap`}>
-                        <Dialog open={isRoleSwitchOpen} onOpenChange={(open) => { setIsRoleSwitchOpen(open); if (!open) setRoleSwitchMemberId(''); }}>
+                        <Dialog open={isRoleSwitchOpen} onOpenChange={setIsRoleSwitchOpen}>
                             <DialogTrigger asChild>
                                 <Button
                                     variant="outline"
                                     className="h-10 flex-1 border-yellow-500/50 text-yellow-500 hover:bg-yellow-500/10 font-bold text-xs lg:h-9 lg:min-w-0 lg:flex-none lg:text-sm"
                                 >
-                                    <Shield className="w-4 h-4 mr-1.5" /> Switch Role
+                                    <Shield className="w-4 h-4 mr-1.5" /> Team Leads
                                 </Button>
                             </DialogTrigger>
                             <DialogContent className="bg-[#111] border-gray-800 text-white sm:max-w-md">
                                 <DialogHeader>
-                                    <DialogTitle>Switch Rep Role</DialogTitle>
+                                    <DialogTitle>Team Leads</DialogTitle>
                                 </DialogHeader>
                                 <div className="space-y-4 py-2">
-                                    <p className="text-sm text-gray-400">Choose a rep to upgrade to manager status.</p>
-                                    <Select value={roleSwitchMemberId} onValueChange={setRoleSwitchMemberId}>
-                                        <SelectTrigger className="bg-black border-gray-700 text-white">
-                                            <SelectValue placeholder="Select a rep" />
-                                        </SelectTrigger>
-                                        <SelectContent className="bg-[#1F1F1F] border-gray-800 text-white">
-                                            {roleSwitchCandidates.map(member => (
-                                                <SelectItem key={member.id} value={member.id}>{member.name} ({member.email})</SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    <Button
-                                        onClick={() => selectedRoleSwitchMember && promoteMemberMutation.mutate(selectedRoleSwitchMember)}
-                                        disabled={!selectedRoleSwitchMember || promoteMemberMutation.isPending}
-                                        className="w-full bg-yellow-500 text-black hover:bg-yellow-400 font-black"
-                                    >
-                                        {promoteMemberMutation.isPending ? 'Switching...' : 'Switch to Manager'}
-                                    </Button>
+                                    <p className="text-sm text-gray-400">
+                                        Team Leads see your team's map, routes and results, and can create, edit and assign routes.
+                                        Billing, seats, your team code, Precision pulls and adding or removing people stay with you.
+                                    </p>
+                                    <div className="max-h-[50vh] space-y-2 overflow-y-auto pr-1">
+                                        {roleSwitchCandidates.length === 0 && (
+                                            <p className="text-sm text-gray-500">No reps on this team yet.</p>
+                                        )}
+                                        {roleSwitchCandidates.map(member => {
+                                            const pending = setTeamLeadMutation.isPending && setTeamLeadMutation.variables?.member?.id === member.id;
+                                            return (
+                                                <label key={member.id} htmlFor={`team-lead-${member.id}`} className="flex items-center justify-between gap-3 rounded-lg border border-gray-800 bg-black/40 px-3 py-2.5">
+                                                    <span className="min-w-0">
+                                                        <span className="block truncate text-sm font-bold text-white">{member.name}</span>
+                                                        <span className="block truncate text-xs text-gray-500">{member.email}</span>
+                                                    </span>
+                                                    {pending
+                                                        ? <Loader2 className="h-4 w-4 animate-spin text-yellow-500" />
+                                                        : <Switch
+                                                            id={`team-lead-${member.id}`}
+                                                            checked={member.team_lead === true}
+                                                            disabled={setTeamLeadMutation.isPending || !member.user_id}
+                                                            onCheckedChange={(enable) => setTeamLeadMutation.mutate({ member, enable })}
+                                                        />}
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
                                 </div>
                             </DialogContent>
                         </Dialog>

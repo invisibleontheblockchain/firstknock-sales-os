@@ -51,6 +51,7 @@ function toolbar(initialRoute = route, actor = manager) {
         localStorage: { getItem: () => null },
         OPTIMIZE_MODES: {}, console,
     });
+    vm.runInContext(executable(read('src/lib/teamLeadMode.js')), context);
     vm.runInContext(executable(read('src/lib/roles.js')).replace(/^export .*;\s*$/gm, ''), context);
     vm.runInContext(executable(read('src/lib/routeOptimizeUpdate.js')), context);
     vm.runInContext(executable(source), context);

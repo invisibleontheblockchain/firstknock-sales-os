@@ -4,6 +4,7 @@ import { optimizeAnchoredStreetRoute } from '../../shared/routeAnchorRouting.js'
 import { secrets } from 'base44:runtime';
 import { completeServerRoadAwareRoutes } from '../../shared/roadAwareBetaServer.js';
 import { enqueueRouteOptimizationJob } from '../../shared/routeOptimizationJobs.js';
+import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 const rows = (value) => Array.isArray(value) ? value : value?.items || [];
 const normalized = (value) => String(value || '').trim().toLowerCase();
@@ -124,7 +125,13 @@ Deno.serve(async (req) => {
         if (!user || user.id !== identity.id) throw new HttpError(401, 'Account could not be verified.');
         const body = await req.json();
         const action = String(body.action || '');
-        if (action !== 'get_route' && !isManager(user)) throw new HttpError(403, 'Only managers can manage team anchors.');
+        // A verified Team Lead assigns and re-anchors routes for their
+        // manager's team. Rep bases (home addresses) stay manager-only.
+        const teamLead = isManager(user) ? null : await resolveTeamLeadAccess(service, user);
+        const workspaceId = isManager(user) ? user.id : teamLead?.managerId || null;
+        if (action !== 'get_route' && !isManager(user) && !(teamLead && ['assign', 'set_route'].includes(action))) {
+            throw new HttpError(403, 'Only managers can manage team anchors.');
+        }
 
         if (action === 'list') {
             const members = [];
@@ -162,7 +169,7 @@ Deno.serve(async (req) => {
         if (!['assign', 'set_route', 'get_route'].includes(action)) throw new HttpError(400, 'Unknown anchor action.');
         const route = await service.entities.SavedRoute.get(String(body.route_id || '')).catch(() => null);
         if (!route) throw new HttpError(404, 'Route not found.');
-        const ownsRoute = isManager(user) && route.manager_id === user.id;
+        const ownsRoute = !!workspaceId && route.manager_id === workspaceId;
         if (!ownsRoute) {
             if (action !== 'get_route') throw new HttpError(403, 'This route belongs to another team.');
             const verified = await verifiedMember(service, route.manager_id, route.assigned_to);
@@ -175,7 +182,7 @@ Deno.serve(async (req) => {
         const memberId = action === 'assign' ? String(body.member_id || '') : route.assigned_to;
         let assignee = null;
         if (memberId) {
-            try { assignee = await verifiedMember(service, user.id, memberId); }
+            try { assignee = await verifiedMember(service, workspaceId, memberId); }
             catch (error) {
                 // Pending invitations may receive routes, but never grant access
                 // to a User profile or private base until redemption links them.
@@ -229,7 +236,7 @@ Deno.serve(async (req) => {
         // Publish the private record first; readers select its ID from the route.
         // If the route write fails, remove only the new record and retain the old anchor.
         let newRecord = null;
-        if (source === 'custom') newRecord = await service.entities.RouteAnchor.create({ manager_id: user.id, route_id: route.id, location: anchor });
+        if (source === 'custom') newRecord = await service.entities.RouteAnchor.create({ manager_id: route.manager_id, route_id: route.id, location: anchor });
         const metadata = { ...(route.metadata || {}) };
         delete metadata.road_geometry;
         delete metadata.road_geometry_segments;

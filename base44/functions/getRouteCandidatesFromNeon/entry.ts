@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
 import { neon } from 'npm:@neondatabase/serverless@0.9.0';
+import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 function normalizeZipList(body) {
     if (Array.isArray(body.zip_codes)) return body.zip_codes.map(String).map(z => z.trim().slice(0, 5)).filter(Boolean);
@@ -99,7 +100,11 @@ Deno.serve(async (req) => {
             return Response.json({ error: 'invalid_ownership_range', message: requestedOwnership.error }, { status: 400 });
         }
         const sql = neon(databaseUrl);
-        const targetEmail = user.role === 'admin' && body.user_email ? body.user_email : user.email;
+        // A verified Team Lead builds routes from their manager's imported homes.
+        const teamLead = user.role === 'admin' ? null : await resolveTeamLeadAccess(base44.asServiceRole, user).catch(() => null);
+        const targetEmail = user.role === 'admin' && body.user_email
+            ? body.user_email
+            : (teamLead?.manager?.email || user.email);
         const zipCodes = normalizeZipList(body);
         const polygonBounds = getBoundsFromPolygon(body.polygon);
         const bounds = body.bounds || polygonBounds;

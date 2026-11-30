@@ -12,6 +12,7 @@ import {
 import FirstAreaWalkthrough from '@/components/onboarding/FirstAreaWalkthrough';
 import { ThemeProvider, useTheme } from '@/components/theme/ThemeProvider';
 import { getAppRole, isManagerAccount, isRepAccount } from '@/lib/roles';
+import { isTeamLeadUser, setTeamLeadRouteMode } from '@/lib/teamLeadMode';
 import { clearFieldRoutesInspectionQueue } from '@/components/fieldroutes/fieldRoutesInspectionQueue';
 import { claimDeviceAreaStorage, clearDeviceAreaStorage, deviceAreaAccountId } from '@/lib/deviceAreaStorage';
 import RepLocationSharing from '@/components/team/RepLocationSharing';
@@ -235,7 +236,11 @@ function LayoutInner({ children }) {
   const isRunRouteView = isPageActive('Home') && new URLSearchParams(window.location.search).get('runRoute') === '1';
   const isRoleSelectPage = currentPath.includes('RoleSelect');
   const appRole = getAppRole(user);
-  const isRepNav = isRepAccount(user);
+  // Team Leads get the manager menu (team map) but stay reps for billing,
+  // seats and team admin. Their route reads/writes go through the gateway.
+  const isTeamLead = isTeamLeadUser(user);
+  setTeamLeadRouteMode(isTeamLead);
+  const isRepNav = isRepAccount(user) && !isTeamLead;
   const hasManagerAccess = isManagerAccount(user);
   if (!appRole && !hasManagerAccess && !isRoleSelectPage) {window.location.href = createPageUrl('RoleSelect');return null;}
 

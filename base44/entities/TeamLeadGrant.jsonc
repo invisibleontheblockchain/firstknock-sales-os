@@ -1,0 +1,51 @@
+{
+  "name": "TeamLeadGrant",
+  "description": "A manager's grant that lets one rep on their team act as a Team Lead (see and edit the team's routes). Written only by the setTeamLead backend function; every Team Lead action is checked against an active grant.",
+  "type": "object",
+  "properties": {
+    "manager_id": {
+      "type": "string",
+      "description": "The manager (tenant) who granted Team Lead access"
+    },
+    "team_member_id": {
+      "type": "string",
+      "description": "TeamMember row of the rep on the manager's team"
+    },
+    "user_id": {
+      "type": "string",
+      "description": "User ID of the rep"
+    },
+    "email": {
+      "type": "string"
+    },
+    "active": {
+      "type": "boolean",
+      "default": true
+    },
+    "granted_by": {
+      "type": "string",
+      "description": "User ID of the manager who last changed this grant"
+    }
+  },
+  "required": [
+    "manager_id",
+    "team_member_id",
+    "user_id",
+    "active"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "data.manager_id": "{{user.id}}"
+        },
+        {
+          "data.user_id": "{{user.id}}"
+        }
+      ]
+    },
+    "create": false,
+    "update": false,
+    "delete": false
+  }
+}

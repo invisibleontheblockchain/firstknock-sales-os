@@ -4,6 +4,7 @@
 
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.40';
 import { publicJobStatus } from '../../shared/routeOptimizationJobs.js';
+import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 const rows = (value) => Array.isArray(value) ? value : value?.items || [];
 const RECENT_MS = 15 * 60 * 1000;
@@ -17,11 +18,16 @@ Deno.serve(async (req) => {
         // Jobs in this user's workspace, or on routes assigned to them.
         const managerId = String(user.team_manager_id || user.data?.team_manager_id || user.id);
         const jobs = rows(await service.entities.RouteOptimizationJob.filter({ manager_id: managerId }, '-created_date', 50));
+        // A verified Team Lead follows every route in the workspace, like the manager.
+        const teamLead = managerId !== String(user.id) && jobs.length
+            ? await resolveTeamLeadAccess(service, user).catch(() => null)
+            : null;
+        const seesWholeWorkspace = managerId === String(user.id) || String(teamLead?.managerId || '') === managerId;
         const visible = [];
         for (const job of jobs) {
             const recent = !job.finished_at || Date.now() - Date.parse(job.finished_at) < RECENT_MS;
             if (!recent) continue;
-            if (managerId !== String(user.id)) {
+            if (!seesWholeWorkspace) {
                 // A rep sees only routes assigned to them.
                 const route = job.route_id ? await service.entities.SavedRoute.get(job.route_id).catch(() => null) : null;
                 const members = route?.assigned_to ? rows(await service.entities.TeamMember.filter({ id: route.assigned_to }, '-created_date', 1)) : [];

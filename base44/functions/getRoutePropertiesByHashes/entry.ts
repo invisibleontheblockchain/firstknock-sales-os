@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
 import { neon } from 'npm:@neondatabase/serverless@0.9.0';
+import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 const LEGACY_CANONICAL_RECOVERY_CUTOFF = Date.parse('2026-07-24T01:52:18.000Z');
 const ROUTE_HYDRATION_VERSION = '2026-10-14-batched-map-imports';
@@ -496,6 +497,18 @@ Deno.serve(async (req) => {
                 if (isTransientDataRead(error)) throw error;
                 return null;
             });
+            if (!authorizedRoute) {
+                // A verified Team Lead may load any route in their manager's
+                // workspace; entity rules only show them their own routes.
+                const teamLead = await resolveTeamLeadAccess(base44.asServiceRole, user).catch(() => null);
+                if (teamLead) {
+                    const teamRoute = await retryDataRead(() => base44.asServiceRole.entities.SavedRoute.get(routeId)).catch(error => {
+                        if (isTransientDataRead(error)) throw error;
+                        return null;
+                    });
+                    if (teamRoute && String(teamRoute.manager_id || '') === String(teamLead.managerId)) authorizedRoute = teamRoute;
+                }
+            }
             if (!authorizedRoute) {
                 throw new HttpError(403, 'route_access_denied', 'This route is not visible to the authenticated account.');
             }

@@ -34,7 +34,7 @@ function loadHandler({ base44, stripeApi, stripeConfigured = true }) {
 
   let handler;
   const executable = transpiled.outputText.replace(/^import .*;\s*$/gm, '');
-  vm.runInNewContext(executable, {
+  vm.runInNewContext(executable, { resolveTeamLeadAccess: async () => null,
     console,
     createClientFromRequest: () => base44,
     isKnockGateExempt,
