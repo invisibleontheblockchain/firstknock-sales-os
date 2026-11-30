@@ -62,6 +62,7 @@ import RouteFunnelTabs from '@/components/rep/RouteFunnelTabs';
 import TodoRouteFilters from '@/components/rep/TodoRouteFilters';
 import { countTodoRouteFilters, DEFAULT_TODO_ROUTE_FILTERS, matchesTodoRouteFilters } from '@/components/logic/todoRouteFilters';
 import { splitWalkingOrder, walkingStopNumbers } from '@/components/logic/routeWalkingOrder';
+import { chooseInsertionPoint, isPropertyOnRoute, propertyRouteAliases } from '../../base44/shared/routeStopInsertion.js';
 import {
   buildRepRouteScope,
   buildSavedRouteQueryFilters,
@@ -875,6 +876,46 @@ export default function RepHome() {
       toast.success('Moved back to Todo');
     }
   });
+
+  // Add a house the rep found in the field to the route they are walking.
+  // The server checks the rep is assigned to the route and the house is in
+  // the team's records; the app only picks where it lands (nearest gap).
+  const canAddStopsToActiveRoute = Boolean(activeRoute?.id)
+    && activeRouteBelongsToCurrentUser
+    && !activeRouteArchived
+    && !activeRouteCompleted;
+  const addStopMutation = useMutation({
+    mutationFn: async (property) => {
+      const routeHashes = new Set((activeRoute?.property_hashes || []).map(String));
+      const placement = chooseInsertionPoint(
+        routeProperties,
+        property,
+        (stop) => propertyRouteAliases(stop).find((alias) => routeHashes.has(alias))
+      );
+      const response = await base44.functions.invoke('addStopToRoute', {
+        route_id: activeRoute.id,
+        address_hash: property?.address_hash,
+        legacy_hash: property?.legacy_hash || undefined,
+        ...(placement ? { after_hash: placement.afterHash } : {}),
+      });
+      return response?.data || {};
+    },
+    onSuccess: async (data) => {
+      await queryClient.invalidateQueries({ queryKey: ['myRoutes'] });
+      if (data.already_on_route) {
+        toast.info('This house is already on your route.');
+      } else {
+        toast.success(`Added to ${activeRoute?.name || 'your route'}.`);
+      }
+    },
+    onError: (error) => {
+      toast.error(error?.response?.data?.message || error?.message || 'This house could not be added to your route.');
+    },
+  });
+  const addPropertyToActiveRoute = React.useCallback((property) => {
+    if (!canAddStopsToActiveRoute || !property || addStopMutation.isPending) return;
+    addStopMutation.mutate(property);
+  }, [addStopMutation, canAddStopsToActiveRoute]);
 
   // Complete Route Mutation
   const completeRouteMutation = useMutation({
@@ -2026,6 +2067,8 @@ export default function RepHome() {
                 {/* Account-wide customer / address search (callback handling) */}
                 <RepUnifiedSearch
                   routeProperties={routeProperties}
+                  routeForNewLeads={canAddStopsToActiveRoute ? { name: activeRoute?.name } : null}
+                  onAddToRoute={addPropertyToActiveRoute}
                   onOpenProperty={(property) => {
                     const index = routeProperties.findIndex((stop) => stop.address_hash === property.address_hash);
                     setSelectedProperty(property);
@@ -2400,6 +2443,10 @@ export default function RepHome() {
         routePosition={selectedProperty ? walkingStopNumberByKey.get(getPropertySelectionKey(selectedProperty)) || null : null}
         totalStops={walkingStopCount}
         navigationApp={navigationApp}
+        onAddToRoute={canAddStopsToActiveRoute && selectedProperty && !isPropertyOnRoute(activeRoute?.property_hashes, selectedProperty)
+          ? addPropertyToActiveRoute
+          : undefined}
+        addingToRoute={addStopMutation.isPending}
         onNoteSaved={(addressHash) => {
           // The saved note row is what the next open of this door reads back.
           queryClient.invalidateQueries({ queryKey: ['propertyHistory', addressHash] });

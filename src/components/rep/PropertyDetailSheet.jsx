@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Navigation, Camera, Loader2, ChevronUp, ChevronLeft, MapPin, History } from 'lucide-react';
+import { Navigation, Camera, Loader2, ChevronUp, ChevronLeft, MapPin, History, Plus } from 'lucide-react';
 import { format } from 'date-fns';
 import { base44 } from '@/api/base44Client';
 import PropertyHistory from './PropertyHistory';
@@ -35,6 +35,10 @@ export default function PropertyDetailSheet({
     route,
     onRouteUpdated,
     onNoteSaved,
+    // Present only when this house is off the rep's open route and the rep may
+    // add it (Flotilla field request: knock a neighbor, put it on the route).
+    onAddToRoute,
+    addingToRoute = false,
     navigationApp = 'apple',
 }) {
     const [showMore, setShowMore] = useState(false);
@@ -245,6 +249,18 @@ export default function PropertyDetailSheet({
                             </p>
                         </div>
                     </div>
+                    {onAddToRoute && (
+                        <button
+                            type="button"
+                            onClick={() => onAddToRoute(property)}
+                            disabled={addingToRoute}
+                            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#39FF4A]/35 bg-[#39FF4A]/10 text-sm font-black text-[#39FF4A] transition-all active:scale-[0.98] disabled:opacity-60"
+                        >
+                            {addingToRoute
+                                ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding to route…</>
+                                : <><Plus className="h-4 w-4" /> Add to my route</>}
+                        </button>
+                    )}
                 </header>
 
                 <div className="flex-1 overflow-y-auto">
