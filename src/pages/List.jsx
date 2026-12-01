@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, BarChart3, DollarSign, Loader2, Navigation, Sparkles } from 'lucide-react';
+import { AlertTriangle, BarChart3, DollarSign, Loader2, Mail, Navigation, Sparkles } from 'lucide-react';
 import { startOfDay, subDays } from 'date-fns';
 import { buildLogsByAddress, withDerivedStatus } from '@/components/logic/routePropertyStatus';
 import { hydrateRoutesForMap } from '@/components/logic/routeHydration';
@@ -48,6 +48,8 @@ import RepAnalyticsPipeline from '@/components/analytics/rep/RepAnalyticsPipelin
 import RepAdvancedAnalytics from '@/components/analytics/rep/RepAdvancedAnalytics';
 import RevenueMetrics from '@/components/analytics/rep/RevenueMetrics';
 import SalesEditor from '@/components/analytics/SalesEditor';
+import DirectMailPanel from '@/components/analytics/DirectMailPanel';
+import { getDirectMailCapability } from '@/api/lobDirectMail';
 import { normalizeSaleEmail, salesLogBelongsToScope } from '@/components/analytics/salesManagement';
 import { filterKnockActivityLogs } from '@/lib/interactionLogs';
 
@@ -75,6 +77,7 @@ export default function ListPage() {
     const isAnalyticsTab = activeTab === 'performance' || activeTab === 'advanced';
     const isSalesTab = activeTab === 'sales';
     const isRoutesTab = activeTab === 'routes';
+    const isDirectMailTab = activeTab === 'direct-mail';
     const dateWindow = useMemo(
         () => getAnalyticsDateWindow({ dateDays, selectedDate }),
         [dateDays, selectedDate]
@@ -130,25 +133,37 @@ export default function ListPage() {
     const currentTeamMemberIds = teamMemberData.allIds || [];
     const myRepIds = [...new Set([user?.id, ...currentTeamMemberIds].filter(Boolean))];
     const myRepIdsKey = myRepIds.join(',');
-    // A Team Lead sees the same team results as the manager (Nick, Nov 2026).
-    const managerAnalytics = isManagerAccount(user) || isTeamLeadUser(user);
+    const managerAnalytics = isManagerAccount(user);
+    // Direct mail pushes route homes into FirstKnock's Lob account, so the
+    // backend decides who sees it (Base44 admins, or LOB_DIRECT_MAIL_ALLOWED_EMAILS).
+    const { data: directMailCapability } = useQuery({
+        queryKey: ['lobDirectMail', 'capability', user?.id],
+        queryFn: getDirectMailCapability,
+        enabled: userReady && managerAnalytics,
+        staleTime: 1000 * 60 * 10,
+        retry: false,
+    });
+    const directMailEnabled = managerAnalytics && directMailCapability?.allowed === true;
+    // A Team Lead sees the same team results as the manager (Nick, Nov 2026),
+    // but never direct mail, which stays on the manager's own account above.
+    const teamAnalytics = managerAnalytics || isTeamLeadUser(user);
     const { data: salesTeamMembersRaw = [], isLoading: salesMembersLoading } = useQuery({
         queryKey: ['teamMembers', 'salesManager', tenantManagerId, userEmail],
         queryFn: async () => {
-            if (!tenantManagerId || !managerAnalytics) return [];
+            if (!tenantManagerId || !teamAnalytics) return [];
             const response = await withReadDeadline(() => base44.entities.TeamMember.filter({ manager_id: tenantManagerId }, '-created_date', 5000));
             return toEntityArray(response).filter((member) => member.manager_id === tenantManagerId);
         },
-        enabled: userReady && managerAnalytics && !!tenantManagerId && isSalesTab,
+        enabled: userReady && teamAnalytics && !!tenantManagerId && isSalesTab,
         staleTime: 1000 * 60 * 2,
     });
-    const salesTeamMembers = managerAnalytics
+    const salesTeamMembers = teamAnalytics
         ? toEntityArray(salesTeamMembersRaw)
         : [currentTeamMember].filter(Boolean);
     const salesCreatorEmails = [...new Set([
         user?.email,
         userEmail,
-        ...(managerAnalytics ? salesTeamMembers.map((member) => member.email) : []),
+        ...(teamAnalytics ? salesTeamMembers.map((member) => member.email) : []),
     ].filter(Boolean))];
     const salesCreatorEmailsKey = salesCreatorEmails.map(normalizeSaleEmail).sort().join(',');
     const analyticsZipCodes = [...new Set(
@@ -167,14 +182,14 @@ export default function ListPage() {
             const filters = [];
             let tenantFilter = null;
             if (myRepIds.length > 0) filters.push({ assigned_to: myRepIds });
-            if (managerAnalytics) {
+            if (teamAnalytics) {
                 if (tenantManagerId) filters.push(tenantFilter = { manager_id: tenantManagerId });
                 if (user?.email) filters.push({ created_by: user.email });
             }
             const isVisible = (route) => {
                 const assignedToMe = route.assigned_to && myRepIds.includes(route.assigned_to);
                 if (assignedToMe && (!route.manager_id || recordBelongsToCurrentAccount(route, user))) return true;
-                return managerAnalytics && recordBelongsToCurrentAccount(route, user);
+                return teamAnalytics && recordBelongsToCurrentAccount(route, user);
             };
             // The tenant read holds nearly every route; the overlapping reads
             // ask only for scope fields and fill in what it missed by id.
@@ -207,7 +222,7 @@ export default function ListPage() {
             return dedupeEntities(rows)
                 .filter((log) => personalRecordBelongsToCurrentAccount(log, user));
         },
-        enabled: userReady && !!userEmail && !isSalesTab,
+        enabled: userReady && !!userEmail && !isSalesTab && !isDirectMailTab,
     });
     const logs = toEntityArray(logsRaw);
     const activityLogs = useMemo(() => filterKnockActivityLogs(logs), [logs]);
@@ -237,13 +252,13 @@ export default function ListPage() {
         isError: salesLogsError,
         refetch: refetchSalesLogs,
     } = useQuery({
-        queryKey: ['salesManagerLogs', managerAnalytics ? 'team' : 'personal', tenantManagerId, userEmail, salesCreatorEmailsKey],
+        queryKey: ['salesManagerLogs', teamAnalytics ? 'team' : 'personal', tenantManagerId, userEmail, salesCreatorEmailsKey],
         staleTime: 1000 * 60 * 2,
         queryFn: async () => {
             if (!userEmail) return [];
             const queries = [];
 
-            if (managerAnalytics && tenantManagerId) {
+            if (teamAnalytics && tenantManagerId) {
                 queries.push(fetchAllAnalyticsPages(
                     (limit, skip) => withReadDeadline(() => base44.entities.InteractionLog.filter({
                         manager_id: tenantManagerId,
@@ -266,11 +281,11 @@ export default function ListPage() {
             return dedupeEntities(results.flatMap(toEntityArray)).filter((log) => salesLogBelongsToScope(log, {
                 userEmail,
                 tenantManagerId,
-                manager: managerAnalytics,
+                manager: teamAnalytics,
                 memberEmails: salesTeamMembers.map((member) => member.email),
             }));
         },
-        enabled: userReady && !!userEmail && activeTab === 'sales' && (!managerAnalytics || !salesMembersLoading),
+        enabled: userReady && !!userEmail && activeTab === 'sales' && (!teamAnalytics || !salesMembersLoading),
     });
     const salesLogs = toEntityArray(salesLogsRaw);
     const legacySalesHashes = new Set(salesLogs.filter((log) => !log.property_address && !log.full_address).map((log) => log.address_hash).filter(Boolean));
@@ -436,12 +451,12 @@ export default function ListPage() {
     }, [activityLogs, filteredLogs, filteredAppointments, analyticsProperties, routeManifestProperties, territorySummary, savedRoutes, selectedDate]);
 
     const isLoading = userLoading || identityLoading || routesLoading || (isAnalyticsTab && (propsLoading || logsLoading || apptsLoading)) || (isRoutesTab && logsLoading) || (isSalesTab && (salesMembersLoading || salesLogsLoading));
-    const hasAnalyticsError = userError || identityError || routesError || (isSalesTab ? salesLogsError : logsError) || (isAnalyticsTab && (apptsError || propsError));
+    const hasAnalyticsError = userError || identityError || routesError || (isSalesTab ? salesLogsError : !isDirectMailTab && logsError) || (isAnalyticsTab && (apptsError || propsError));
 
     const retryAnalytics = () => {
         if (userError) refetchUser();
         if (identityError) refetchIdentity();
-        if (!isSalesTab) refetchLogs();
+        if (!isSalesTab && !isDirectMailTab) refetchLogs();
         if (routesError) refetchRoutes();
         if (isAnalyticsTab && propsError) refetchProperties();
         if (isAnalyticsTab) refetchAppointments();
@@ -454,7 +469,11 @@ export default function ListPage() {
         { id: 'sales', label: 'Sales', icon: DollarSign },
     ];
     const routesTab = { id: 'routes', label: 'Routes', icon: Navigation };
-    const tabs = [...primaryTabs, routesTab];
+    const directMailTab = { id: 'direct-mail', label: 'Direct Mail', icon: Mail };
+    // Direct Mail sits fourth, beside Routes; both are desktop tabs with a
+    // mobile entry in the Analytics title row.
+    const tabs = [...primaryTabs, ...(directMailEnabled ? [directMailTab] : []), routesTab];
+    const desktopOnlyTabIds = new Set([routesTab.id, directMailTab.id]);
 
     return (
         <div className="h-full flex flex-col bg-[#09090b]">
@@ -476,7 +495,7 @@ export default function ListPage() {
                                     onClick={() => setActiveTab(tab.id)}
                                     aria-pressed={isActive}
                                     aria-controls="analytics-results"
-                                    className={`${tab.id === routesTab.id ? 'hidden md:flex' : 'flex'} flex-1 min-w-0 md:min-w-[100px] py-2 px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold transition-all duration-200 items-center justify-center gap-1 sm:gap-2 ${
+                                    className={`${desktopOnlyTabIds.has(tab.id) ? 'hidden md:flex' : 'flex'} flex-1 min-w-0 md:min-w-[100px] py-2 px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold transition-all duration-200 items-center justify-center gap-1 sm:gap-2 ${
                                         isActive
                                             ? 'bg-white text-black shadow-lg shadow-white/10'
                                             : 'text-gray-500 hover:text-white hover:bg-white/5'
@@ -503,6 +522,8 @@ export default function ListPage() {
                     showDateControls={isAnalyticsTab}
                     onOpenRouteAnalytics={() => setActiveTab(routesTab.id)}
                     routeAnalyticsActive={activeTab === routesTab.id}
+                    onOpenDirectMail={directMailEnabled ? () => setActiveTab(directMailTab.id) : null}
+                    directMailActive={activeTab === directMailTab.id}
                 />
 
                 <div id="analytics-results" role="region" aria-label="Analytics results" aria-busy={isLoading}>
@@ -584,6 +605,12 @@ export default function ListPage() {
                         {activeTab === 'routes' && (
                             <div className="p-3 md:p-6 max-w-7xl mx-auto pb-24">
                                 <RouteProgress routes={savedRoutes} logs={logs} />
+                            </div>
+                        )}
+
+                        {activeTab === 'direct-mail' && directMailEnabled && (
+                            <div className="p-2.5 md:p-5 max-w-7xl mx-auto pb-24">
+                                <DirectMailPanel routes={savedRoutes} user={user} capability={directMailCapability} />
                             </div>
                         )}
                         </>
