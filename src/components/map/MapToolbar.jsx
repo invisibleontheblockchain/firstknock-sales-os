@@ -96,6 +96,7 @@ export default function MapToolbar({
 }) {
   const queryClient = useQueryClient();
   const hasDrawnArea = drawnPolygon && drawnPolygon.length > 2;
+  const teamLead = isTeamLeadUser(user);
   const routeSelectClass = "h-6 md:h-7 text-[10px] md:text-[11px] font-extrabold rounded-lg px-2 md:px-2.5 outline-none cursor-pointer shrink-0 bg-[#050505]/95 border border-white/15 text-white shadow-[0_8px_24px_rgba(0,0,0,0.35)] hover:border-[#2EEB57]/50 hover:bg-[#0D0D0D] focus:border-[#2EEB57] focus:ring-2 focus:ring-[#2EEB57]/20 transition-all";
   const routeSelectAccentClass = `${routeSelectClass} border-[#2EEB57]/35 text-[#86efac]`;
   const routeSelectStyle = { backgroundColor: '#050505', color: '#F9FAFB', colorScheme: 'dark', WebkitAppearance: 'menulist' };
@@ -305,7 +306,7 @@ export default function MapToolbar({
       assigned_to: activeRoute.assigned_to || user.id,
       assigned_to_name: activeRoute.assigned_to_name || user.full_name || 'Me',
       // A Team Lead saves into their manager's workspace.
-      manager_id: isTeamLeadUser(user) ? getManagerIdForAccount(user) : user.id
+      manager_id: teamLead ? (getManagerIdForAccount(user) || user.id) : user.id
     });
     queryClient.invalidateQueries({ queryKey: ['savedRoutes'] });
     setActiveRoute((prev) => prev ? { ...prev, name: routeName } : prev);
@@ -879,7 +880,10 @@ export default function MapToolbar({
             <>
               <Button
                 onClick={() => {
-                  if (hasDrawnArea) {
+                  if (hasDrawnArea && teamLead) {
+                    // Team Leads build from homes already pulled; pulls stay with the manager.
+                    setShowCompare(true);
+                  } else if (hasDrawnArea) {
                     setShowCompare(false);
                     window.dispatchEvent(new CustomEvent('fk-open-precision-pull'));
                   } else {
@@ -893,7 +897,7 @@ export default function MapToolbar({
                                       {routesGenerating ?
                 <><Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> BUILDING</> :
                 hasDrawnArea ?
-                <><Zap className="w-4 h-4 mr-1.5" /> PULL DATA</> :
+                <><Zap className="w-4 h-4 mr-1.5" /> {teamLead ? 'BUILD ROUTES' : 'PULL DATA'}</> :
 
 
                 <><Navigation className="w-4 h-4 mr-1.5" /> DRAW</>

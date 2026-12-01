@@ -56,7 +56,7 @@ export const MAP_ROUTE_METADATA_KEYS = Object.freeze([
     'save_request_id', 'seam_matrix_requests', 'seam_miles_saved', 'seam_passes', 'seam_road_pairs_requested',
     'seams_examined', 'seams_improved', 'seams_rejected_no_gain', 'seams_skipped_unresolved',
     'selected_candidate_type', 'sequencing_ms', 'solver_runtime_ms', 'source', 'split_replacement', 'split_source',
-    'start_constraint', 'strategy', 'street_block_count', 'validated_leg_distribution',
+    'start_constraint', 'strategy', 'street_block_count', 'team_lead_creator_id', 'validated_leg_distribution',
     'validated_longest_leg_miles', 'validated_road_miles', 'window_grouping_road_priced', 'window_offset_doors',
     'winning_route_distance', 'winning_route_duration',
 ]);

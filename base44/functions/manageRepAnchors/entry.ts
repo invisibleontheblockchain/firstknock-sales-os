@@ -126,7 +126,9 @@ Deno.serve(async (req) => {
         const body = await req.json();
         const action = String(body.action || '');
         // A verified Team Lead assigns and re-anchors routes for their
-        // manager's team. Rep bases (home addresses) stay manager-only.
+        // manager's team. Rep bases (home addresses) stay manager-only: a Team
+        // Lead cannot list or save them here, and is never sent an anchor's
+        // address for a teammate's route (see anchorHidden below).
         const teamLead = isManager(user) ? null : await resolveTeamLeadAccess(service, user);
         const workspaceId = isManager(user) ? user.id : teamLead?.managerId || null;
         if (action !== 'get_route' && !isManager(user) && !(teamLead && ['assign', 'set_route'].includes(action))) {
@@ -177,7 +179,30 @@ Deno.serve(async (req) => {
                 throw new HttpError(403, 'This route is not assigned to you.');
             }
         }
-        if (action === 'get_route') return Response.json({ anchor: await getAnchor(service, route), source: route.metadata?.anchor?.source || 'none' });
+        // Exact anchor addresses (a rep's home base, or a custom address) go only
+        // to the manager and the rep the route is assigned to, as the anchor
+        // screen promises. A Team Lead can assign and re-anchor a teammate's
+        // route, but is told only what kind of anchor it has, never where it is.
+        let anchorHidden = false;
+        if (ownsRoute && !isManager(user)) {
+            anchorHidden = true;
+            if (route.assigned_to) {
+                try {
+                    const verified = await verifiedMember(service, route.manager_id, route.assigned_to);
+                    anchorHidden = verified.user.id !== user.id;
+                } catch (error) {
+                    if (!(error instanceof HttpError)) throw error;
+                }
+            }
+        }
+        if (action === 'get_route') {
+            const anchorSource = route.metadata?.anchor?.source || 'none';
+            if (anchorHidden) {
+                return Response.json({ anchor: null, source: anchorSource,
+                    anchor_hidden: route.route_origin_mode === 'anchor_round_trip' && anchorSource !== 'none' });
+            }
+            return Response.json({ anchor: await getAnchor(service, route), source: anchorSource });
+        }
         if (['COMPLETED', 'ARCHIVED'].includes(route.status)) throw new HttpError(409, 'Choose an active route to configure its anchor.');
         const memberId = action === 'assign' ? String(body.member_id || '') : route.assigned_to;
         let assignee = null;
@@ -268,7 +293,11 @@ Deno.serve(async (req) => {
                 optimizationJobId = job?.id || null;
             } catch (error) { console.warn('[manageRepAnchors] background road search not queued', error); }
         }
-        return Response.json({ success: true, route: { ...route, ...update }, anchor, notice, optimization_job_id: optimizationJobId });
+        // After an assignment the anchor belongs to the new assignee, so the
+        // check is against them, not whoever held the route before.
+        const hideSavedAnchor = !isManager(user) && String(assignee?.user?.id || '') !== String(user.id);
+        return Response.json({ success: true, route: { ...route, ...update }, anchor: hideSavedAnchor ? null : anchor,
+            ...(hideSavedAnchor && anchor ? { anchor_hidden: true } : {}), notice, optimization_job_id: optimizationJobId });
     } catch (error) {
         const status = error instanceof HttpError ? error.status : 500;
         if (status === 500) console.error('[manageRepAnchors]', error?.response?.status || '', error?.response?.data || error);

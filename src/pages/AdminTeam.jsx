@@ -312,7 +312,14 @@ export default function AdminTeam() {
                     updateRouteWithoutBounds(r.id, { assigned_to: null, assigned_to_name: null, status: 'PENDING' })
                 ));
             }
-            // 2. Delete the TeamMember record
+            // 2. A Team Lead loses that access with their seat. The server already
+            // ignores a grant whose roster row is gone; this also takes their app
+            // out of the Team Lead view. It must not block the removal itself.
+            if (member.team_lead === true) {
+                await base44.functions.invoke('setTeamLead', { team_member_id: member.id, team_lead: false })
+                    .catch((error) => console.warn('Could not turn off Team Lead before removing this rep', error));
+            }
+            // 3. Delete the TeamMember record
             await base44.entities.TeamMember.delete(member.id);
         },
         onSuccess: () => {

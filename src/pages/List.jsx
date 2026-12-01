@@ -133,37 +133,37 @@ export default function ListPage() {
     const currentTeamMemberIds = teamMemberData.allIds || [];
     const myRepIds = [...new Set([user?.id, ...currentTeamMemberIds].filter(Boolean))];
     const myRepIdsKey = myRepIds.join(',');
-    const managerAnalytics = isManagerAccount(user);
+    // A Team Lead sees the same team results as the manager (Nick, Nov 2026).
+    const managerAnalytics = isManagerAccount(user) || isTeamLeadUser(user);
     // Direct mail pushes route homes into FirstKnock's Lob account, so the
     // backend decides who sees it (Base44 admins, or LOB_DIRECT_MAIL_ALLOWED_EMAILS).
+    // It is asked for only on a manager's own account: for a Team Lead the
+    // question is never sent, so the tab can never appear.
     const { data: directMailCapability } = useQuery({
         queryKey: ['lobDirectMail', 'capability', user?.id],
         queryFn: getDirectMailCapability,
-        enabled: userReady && managerAnalytics,
+        enabled: userReady && isManagerAccount(user),
         staleTime: 1000 * 60 * 10,
         retry: false,
     });
     const directMailEnabled = managerAnalytics && directMailCapability?.allowed === true;
-    // A Team Lead sees the same team results as the manager (Nick, Nov 2026),
-    // but never direct mail, which stays on the manager's own account above.
-    const teamAnalytics = managerAnalytics || isTeamLeadUser(user);
     const { data: salesTeamMembersRaw = [], isLoading: salesMembersLoading } = useQuery({
         queryKey: ['teamMembers', 'salesManager', tenantManagerId, userEmail],
         queryFn: async () => {
-            if (!tenantManagerId || !teamAnalytics) return [];
+            if (!tenantManagerId || !managerAnalytics) return [];
             const response = await withReadDeadline(() => base44.entities.TeamMember.filter({ manager_id: tenantManagerId }, '-created_date', 5000));
             return toEntityArray(response).filter((member) => member.manager_id === tenantManagerId);
         },
-        enabled: userReady && teamAnalytics && !!tenantManagerId && isSalesTab,
+        enabled: userReady && managerAnalytics && !!tenantManagerId && isSalesTab,
         staleTime: 1000 * 60 * 2,
     });
-    const salesTeamMembers = teamAnalytics
+    const salesTeamMembers = managerAnalytics
         ? toEntityArray(salesTeamMembersRaw)
         : [currentTeamMember].filter(Boolean);
     const salesCreatorEmails = [...new Set([
         user?.email,
         userEmail,
-        ...(teamAnalytics ? salesTeamMembers.map((member) => member.email) : []),
+        ...(managerAnalytics ? salesTeamMembers.map((member) => member.email) : []),
     ].filter(Boolean))];
     const salesCreatorEmailsKey = salesCreatorEmails.map(normalizeSaleEmail).sort().join(',');
     const analyticsZipCodes = [...new Set(
@@ -182,14 +182,14 @@ export default function ListPage() {
             const filters = [];
             let tenantFilter = null;
             if (myRepIds.length > 0) filters.push({ assigned_to: myRepIds });
-            if (teamAnalytics) {
+            if (managerAnalytics) {
                 if (tenantManagerId) filters.push(tenantFilter = { manager_id: tenantManagerId });
                 if (user?.email) filters.push({ created_by: user.email });
             }
             const isVisible = (route) => {
                 const assignedToMe = route.assigned_to && myRepIds.includes(route.assigned_to);
                 if (assignedToMe && (!route.manager_id || recordBelongsToCurrentAccount(route, user))) return true;
-                return teamAnalytics && recordBelongsToCurrentAccount(route, user);
+                return managerAnalytics && recordBelongsToCurrentAccount(route, user);
             };
             // The tenant read holds nearly every route; the overlapping reads
             // ask only for scope fields and fill in what it missed by id.
@@ -252,13 +252,13 @@ export default function ListPage() {
         isError: salesLogsError,
         refetch: refetchSalesLogs,
     } = useQuery({
-        queryKey: ['salesManagerLogs', teamAnalytics ? 'team' : 'personal', tenantManagerId, userEmail, salesCreatorEmailsKey],
+        queryKey: ['salesManagerLogs', managerAnalytics ? 'team' : 'personal', tenantManagerId, userEmail, salesCreatorEmailsKey],
         staleTime: 1000 * 60 * 2,
         queryFn: async () => {
             if (!userEmail) return [];
             const queries = [];
 
-            if (teamAnalytics && tenantManagerId) {
+            if (managerAnalytics && tenantManagerId) {
                 queries.push(fetchAllAnalyticsPages(
                     (limit, skip) => withReadDeadline(() => base44.entities.InteractionLog.filter({
                         manager_id: tenantManagerId,
@@ -281,11 +281,11 @@ export default function ListPage() {
             return dedupeEntities(results.flatMap(toEntityArray)).filter((log) => salesLogBelongsToScope(log, {
                 userEmail,
                 tenantManagerId,
-                manager: teamAnalytics,
+                manager: managerAnalytics,
                 memberEmails: salesTeamMembers.map((member) => member.email),
             }));
         },
-        enabled: userReady && !!userEmail && activeTab === 'sales' && (!teamAnalytics || !salesMembersLoading),
+        enabled: userReady && !!userEmail && activeTab === 'sales' && (!managerAnalytics || !salesMembersLoading),
     });
     const salesLogs = toEntityArray(salesLogsRaw);
     const legacySalesHashes = new Set(salesLogs.filter((log) => !log.property_address && !log.full_address).map((log) => log.address_hash).filter(Boolean));

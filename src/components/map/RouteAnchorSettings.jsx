@@ -46,7 +46,9 @@ export default function RouteAnchorSettings({ route, requesterId, onSaved, open,
                 <DialogHeader><DialogTitle>Route anchor</DialogTitle></DialogHeader>
                 <p className="text-sm text-gray-400">Choose the address where this route starts and finishes.</p>
                 {isLoading ? <p className="text-gray-400">Loading anchor…</p> : loadError ? <p role="alert" className="text-red-400">Could not load the current anchor.</p> :
-                    <p className="text-sm text-yellow-300 break-words">Current: {data?.anchor?.address || 'No anchor'}</p>}
+                    <p className="text-sm text-yellow-300 break-words">Current: {data?.anchor_hidden
+                        ? `${data.source === 'rep_base' ? 'Assigned rep’s base' : 'Custom address'} (address hidden)`
+                        : data?.anchor?.address || 'No anchor'}</p>}
                 <select aria-label="Anchor source" value={source} disabled={busy} onChange={event => { setSource(event.target.value); setError(''); }} className="w-full rounded-md border border-gray-700 bg-black p-2 text-sm">
                     <option value="rep_base" disabled={!route.assigned_to}>Assigned rep’s base</option>
                     <option value="custom">Custom address</option>

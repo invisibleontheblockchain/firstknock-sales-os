@@ -72,11 +72,18 @@ Deno.serve(async (req) => {
 
     await service.entities.TeamMember.update(member.id, { team_lead: enable });
     if (member.user_id) {
-      await service.entities.User.update(member.user_id, { team_lead: enable }).catch((error: Error) => {
-        // The grant is authoritative; a stale display hint only affects which
-        // menu the rep sees until their next sign-in.
-        console.warn('[setTeamLead] Could not update the rep display flag:', error?.message);
-      });
+      // The grant above is what gives or removes access. This flag is what puts
+      // the rep's app into (or out of) the Team Lead view, so a failed write is
+      // reported instead of swallowed: the manager would see the switch on
+      // while the rep saw no change. Saving again is safe.
+      try {
+        await service.entities.User.update(member.user_id, { team_lead: enable });
+      } catch (error) {
+        console.warn('[setTeamLead] Could not update the rep app flag:', (error as Error)?.message);
+        throw new HttpError(503, enable
+          ? "Team Lead access was saved, but the rep's app could not be switched over yet. Turn it on again in a moment."
+          : "Team Lead access was removed, but the rep's app could not be switched back yet. Turn it off again in a moment.");
+      }
     }
     return Response.json({ success: true, team_member_id: member.id, team_lead: enable });
   } catch (error) {

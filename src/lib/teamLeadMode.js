@@ -9,9 +9,20 @@
 // sets it on their own profile gets refused by the server, not extra access.
 
 let routeModeActive = false;
+let activeUserId = '';
+// The profile flag is only a hint and can be stale: a manager turned Team Lead
+// off, or removed the rep and added them again. When the server says this
+// account has no grant, Team Lead mode is switched off for it and the app goes
+// back to ordinary rep access. Without this a rep with a stale flag was sent to
+// the gateway for every route, refused every time, and saw no routes at all,
+// including their own.
+let deniedUserId = '';
+
+export const TEAM_LEAD_DENIED_EVENT = 'fk-team-lead-denied';
 
 export function isTeamLeadUser(user) {
   if (!user) return false;
+  if (deniedUserId && String(user.id || '') === deniedUserId) return false;
   const appRole = String(user.app_role || user.data?.app_role || '').toLowerCase();
   const accountRole = String(user.role || user.data?.role || '').toLowerCase();
   const managerLike = user.is_owner === true || user.data?.is_owner === true
@@ -21,12 +32,31 @@ export function isTeamLeadUser(user) {
     && Boolean(user.team_manager_id || user.data?.team_manager_id);
 }
 
-export function setTeamLeadRouteMode(active) {
-  routeModeActive = Boolean(active);
+export function setTeamLeadRouteMode(active, userId = '') {
+  activeUserId = String(userId || '');
+  routeModeActive = Boolean(active) && !(deniedUserId && activeUserId === deniedUserId);
 }
 
 export function teamLeadRouteModeActive() {
   return routeModeActive;
+}
+
+/** True once the server has refused this account's Team Lead access this session. */
+export function teamLeadAccessDenied(userId) {
+  return Boolean(deniedUserId) && String(userId || '') === deniedUserId;
+}
+
+/** "This account is not a Team Lead", as opposed to a route-level refusal or an outage. */
+function isGrantDenial(error) {
+  return error?.response?.status === 403 && error?.response?.data?.error === 'team_lead_required';
+}
+
+function noteGrantDenied() {
+  deniedUserId = activeUserId || deniedUserId;
+  routeModeActive = false;
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(TEAM_LEAD_DENIED_EVENT, { detail: { userId: deniedUserId } }));
+  }
 }
 
 function rowsOf(response) {
@@ -46,37 +76,46 @@ function functionError(error) {
  * A SavedRoute entity handler with the SDK's shape, backed by teamLeadRoutes.
  * Methods the gateway does not cover (subscribe, schema helpers) fall through
  * to the real handler, which still only shows what entity rules allow.
+ *
+ * If the server says the account is not a Team Lead, the same call is made on
+ * the real handler instead, so the rep keeps the routes entity rules already
+ * give them. Outages and route-level refusals are reported, never retried there.
  */
 export function createTeamLeadSavedRouteEntity(client, realEntity) {
-  const call = async (payload) => {
+  const call = async (payload, read, ordinary) => {
+    if (!routeModeActive) return ordinary();
+    let response;
     try {
-      return await client.functions.invoke('teamLeadRoutes', payload);
+      response = await client.functions.invoke('teamLeadRoutes', payload);
     } catch (error) {
-      throw functionError(error);
+      if (!isGrantDenial(error)) throw functionError(error);
+      noteGrantDenied();
+      return ordinary();
     }
+    return read(response);
   };
+  const body = (response) => response?.data ?? response;
+  const item = (response) => body(response)?.item || null;
   const handler = {
     async filter(query = {}, sort = '-created_date', limit = 50, skip = 0, fields = undefined) {
-      return rowsOf(await call({ op: 'filter', query, sort, limit, skip, fields }));
+      return call({ op: 'filter', query, sort, limit, skip, fields }, rowsOf,
+        () => realEntity.filter(query, sort, limit, skip, fields));
     },
     async list(sort = '-created_date', limit = 50, skip = 0, fields = undefined) {
-      return rowsOf(await call({ op: 'list', query: {}, sort, limit, skip, fields }));
+      return call({ op: 'list', query: {}, sort, limit, skip, fields }, rowsOf,
+        () => realEntity.list(sort, limit, skip, fields));
     },
     async get(id) {
-      const response = await call({ op: 'get', id });
-      return (response?.data ?? response)?.item || null;
+      return call({ op: 'get', id }, item, () => realEntity.get(id));
     },
     async update(id, data) {
-      const response = await call({ op: 'update', id, data });
-      return (response?.data ?? response)?.item || null;
+      return call({ op: 'update', id, data }, item, () => realEntity.update(id, data));
     },
     async updateMany(query, update) {
-      const response = await call({ op: 'update_many', query, update });
-      return response?.data ?? response;
+      return call({ op: 'update_many', query, update }, body, () => realEntity.updateMany(query, update));
     },
     async delete(id) {
-      const response = await call({ op: 'delete', id });
-      return response?.data ?? response;
+      return call({ op: 'delete', id }, body, () => realEntity.delete(id));
     },
     async create() {
       throw new Error('Save new routes from the map; Team Leads create routes through the route builder.');

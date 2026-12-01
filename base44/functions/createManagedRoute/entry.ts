@@ -53,7 +53,11 @@ Deno.serve(async req => {
         }
         const assignedTo = rep && !teamLead ? user.id : route.assigned_to === null ? null : route.assigned_to || user.id;
         let assigneeName = assignedTo ? user.full_name || 'Me' : null;
-        if (assignedTo && assignedTo !== user.id) {
+        if (teamLead && assignedTo === managerId) {
+            // A Team Lead can hand a new route to the manager, as they can for an
+            // existing one. The manager has no roster row to look up.
+            assigneeName = teamLead.manager?.full_name || 'Manager';
+        } else if (assignedTo && assignedTo !== user.id) {
             let member = await service.TeamMember.get(assignedTo).catch(() => null);
             if (!member) member = rows(await service.TeamMember.filter({ manager_id: managerId, user_id: assignedTo }, '-created_date', 100))
                 .find(candidate => candidate.manager_id === managerId && candidate.user_id === assignedTo && normalized(candidate.status) !== 'inactive');

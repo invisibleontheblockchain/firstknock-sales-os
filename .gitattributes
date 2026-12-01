@@ -1,0 +1,4 @@
+# User.jsonc is stored with Windows line endings on main. Keep them, so a change
+# to it shows only the lines that changed, and let the whitespace check
+# (git diff --check) accept the line ending instead of calling it trailing space.
+base44/entities/User.jsonc whitespace=cr-at-eol

@@ -20,7 +20,7 @@ const properties = [
     { address_hash: 'b', lat: 33.471, lng: -112.064 },
     { address_hash: 'c', lat: 33.461, lng: -112.074 },
 ];
-function setup({ actor = 'manager', base = home, auto = true, verified = true, pending = false, missingDoor = false, missingAnchorEntity = false, failLoad = null } = {}) {
+function setup({ actor = 'manager', base = home, auto = true, verified = true, pending = false, missingDoor = false, missingAnchorEntity = false, failLoad = null, teamLead = false } = {}) {
     const users = {
         manager: { id: 'manager', app_role: 'manager', full_name: 'Manager' },
         rep: { id: 'rep', app_role: 'rep', team_manager_id: verified ? 'manager' : 'other', email: 'rep@example.com', home_base: base, home_base_auto_assign: auto },
@@ -60,7 +60,8 @@ function setup({ actor = 'manager', base = home, auto = true, verified = true, p
     } } };
     const source = ts.transpileModule(read('base44/functions/manageRepAnchors/entry.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText.replace(/^import .*;\s*$/gm, '');
     let handler;
-    vm.runInNewContext(source, { resolveTeamLeadAccess: async () => null, createClientFromRequest: () => client, isValidRoutePoint, optimizeAnchoredStreetRoute, calculateRouteDistanceMiles,
+    // A verified Team Lead of the manager's team, when the test says the actor is one.
+    vm.runInNewContext(source, { resolveTeamLeadAccess: async () => (teamLead ? { managerId: 'manager' } : null), createClientFromRequest: () => client, isValidRoutePoint, optimizeAnchoredStreetRoute, calculateRouteDistanceMiles,
         // The background road search the anchor change queues.
         enqueueRouteOptimizationJob: async (_service, job) => { queued.push(job); return { id: `job${queued.length}` }; },
         console: { error() {}, warn() {} }, Request, Response, Deno: { serve: fn => { handler = fn; } } });
@@ -411,4 +412,60 @@ test('the Anchor control names why the route homes could not be loaded', async (
     assert.equal(result.data.error, "This route's homes could not be loaded: This route is not visible to the authenticated account.");
     assert.equal(JSON.stringify(state.route), before);
     assert.equal(state.records.length, 0);
+});
+
+// The anchor screen promises: "Exact addresses are only available to your
+// manager and the rep assigned to this route." A Team Lead can assign and
+// re-anchor a teammate's route, but that promise still holds for them.
+test('a Team Lead manages route anchors without ever being sent a teammate\'s address', async () => {
+    const state = setup({ actor: 'peer', teamLead: true });
+    const leaks = result => /Private Base|33\.45\b|-112\.075|Route Meeting Point/.test(JSON.stringify(result.data));
+
+    // Assign a teammate's route from their home base: saved, optimized, address withheld.
+    const assigned = await state.call({ action: 'assign', route_id: 'route', member_id: 'member' });
+    assert.equal(assigned.status, 200);
+    assert.equal(state.route.route_origin_mode, 'anchor_round_trip');
+    assert.equal(state.route.metadata.anchor.source, 'rep_base');
+    assert.equal(assigned.data.anchor, null);
+    assert.equal(assigned.data.anchor_hidden, true);
+    assert.equal(leaks(assigned), false);
+
+    const seen = await state.call({ action: 'get_route', route_id: 'route' });
+    assert.equal(seen.status, 200);
+    assert.deepEqual(seen.data, { anchor: null, source: 'rep_base', anchor_hidden: true });
+
+    // A custom address on a teammate's route is withheld the same way.
+    const customised = await state.call({ action: 'set_route', route_id: 'route', source: 'custom', location: custom });
+    assert.equal(customised.status, 200);
+    assert.equal(customised.data.anchor, null);
+    assert.equal(leaks(customised), false);
+    assert.deepEqual((await state.call({ action: 'get_route', route_id: 'route' })).data, { anchor: null, source: 'custom', anchor_hidden: true });
+
+    // Their own route is theirs to see, like any assigned rep.
+    const mine = await state.call({ action: 'assign', route_id: 'route', member_id: 'peerMember' });
+    assert.equal(mine.data.anchor.address, 'Peer secret');
+    assert.equal((await state.call({ action: 'get_route', route_id: 'route' })).data.anchor.address, 'Peer secret');
+
+    // Handing it back to the teammate must not echo the teammate's home base,
+    // even though the route was the Team Lead's own a moment ago.
+    const handedBack = await state.call({ action: 'assign', route_id: 'route', member_id: 'member' });
+    assert.equal(handedBack.status, 200);
+    assert.equal(handedBack.data.anchor, null);
+    assert.equal(leaks(handedBack), false);
+
+    // An unanchored route has nothing to hide.
+    await state.call({ action: 'set_route', route_id: 'route', source: 'none' });
+    assert.deepEqual((await state.call({ action: 'get_route', route_id: 'route' })).data, { anchor: null, source: 'none', anchor_hidden: false });
+
+    // Home bases themselves stay with the manager.
+    assert.equal((await state.call({ action: 'list' })).status, 403);
+    assert.equal((await state.call({ action: 'save_base', member_id: 'member', home_base: custom })).status, 403);
+
+    // The manager and the assigned rep still get the address.
+    const asManager = setup();
+    await asManager.call({ action: 'assign', route_id: 'route', member_id: 'member' });
+    assert.deepEqual((await asManager.call({ action: 'get_route', route_id: 'route' })).data.anchor, home);
+    const screen = read('src/components/map/RouteAnchorSettings.jsx');
+    assert.match(screen, /data\?\.anchor_hidden/);
+    assert.match(read('src/lib/reoptimizeRouteAction.js'), /if \(response\.data\.anchor_hidden\) \{/);
 });

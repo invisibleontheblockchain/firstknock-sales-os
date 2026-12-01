@@ -101,7 +101,7 @@ Deno.serve(async (req) => {
         }
         const sql = neon(databaseUrl);
         // A verified Team Lead builds routes from their manager's imported homes.
-        const teamLead = user.role === 'admin' ? null : await resolveTeamLeadAccess(base44.asServiceRole, user).catch(() => null);
+        const teamLead = user.role === 'admin' ? null : await resolveTeamLeadAccess(base44.asServiceRole, user);
         const targetEmail = user.role === 'admin' && body.user_email
             ? body.user_email
             : (teamLead?.manager?.email || user.email);
@@ -421,6 +421,7 @@ Deno.serve(async (req) => {
             properties
         });
     } catch (error) {
-        return Response.json({ error: error.message }, { status: 500 });
+        // "Could not check Team Lead access right now" is retryable, not a server fault.
+        return Response.json({ error: error.message }, { status: error?.status === 503 ? 503 : 500 });
     }
 });

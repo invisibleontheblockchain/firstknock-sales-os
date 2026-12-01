@@ -39,6 +39,7 @@ const RouteChecklist = React.lazy(() => import('../components/routes/RouteCheckl
 import RouteCommandPanel from '../components/routes/RouteCommandPanel';
 // MarketSetupPrompt removed — onboarding handled by MarketOnboarding + TerritoryPrompt
 import TerritoryPrompt from '../components/map/TerritoryPrompt';
+import TeamLeadDrawControls from '../components/map/TeamLeadDrawControls';
 import { darkRoom } from '@/components/logic/neonClient';
 const CommandCenterDashboard = React.lazy(() => import('../components/dashboard/CommandCenterDashboard'));
 const MapSettingsPanel = React.lazy(() => import('../components/map/MapSettingsPanel'));
@@ -2745,7 +2746,22 @@ export default function Home() {
             />
 
             {/* Territory Prompt - Drawing Controls + Initial Prompt */}
-            {/* Team Leads route houses already pulled; Precision pulls stay with the manager. */}
+            {/* Team Leads route houses already pulled; Precision pulls stay with the manager.
+                They still need to draw, confirm and clear an area, so they get those controls alone. */}
+            {teamLead && <TeamLeadDrawControls
+                mode={mode}
+                routeMode={routeMode}
+                activeRoute={filteredActiveRoute}
+                routesGenerating={routesGenerating}
+                drawingMode={drawingMode}
+                setDrawingMode={setDrawingMode}
+                drawnPolygon={activeDrawnPolygon}
+                setDrawnPolygon={setActiveDrawnPolygon}
+                draftPolygon={activeDraftPolygon}
+                setDraftPolygon={setActiveDraftPolygon}
+                setShowCompare={setShowCompare}
+                setShowRoutePanel={setShowRoutePanel}
+            />}
             {!teamLead && <TerritoryPrompt
                 mode={mode}
                 routeMode={routeMode}

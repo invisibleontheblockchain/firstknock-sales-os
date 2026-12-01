@@ -165,6 +165,10 @@ export async function reoptimizeRoute(route, options = {}, deps = {}) {
         if (usingPrivateAnchor) {
             const response = await client.functions.invoke('manageRepAnchors', { action: 'get_route', route_id: route.id });
             privateAnchor = response.data.anchor;
+            // A Team Lead is never sent a teammate's anchor address (a home base).
+            if (response.data.anchor_hidden) {
+                throw new Error("This route starts from an address only your manager and its rep can see. Use the Anchor control to re-apply it, or ask your manager to optimize this route.");
+            }
             if (!isValidRoutePoint(privateAnchor)) throw new Error('Configure the route anchor before optimizing.');
         }
 

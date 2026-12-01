@@ -386,6 +386,21 @@ async function loadImportedRouteCollection(base44, user, routeIds) {
         id: { $in: ids }
     }, '-created_date', ids.length)));
     const byId = new Map(visible.filter(route => ids.includes(route.id)).map(route => [route.id, route]));
+    const hidden = ids.filter(id => !byId.has(id));
+    if (hidden.length) {
+        // Entity rules show a Team Lead only their own routes. A verified Team
+        // Lead may load the rest of their manager's workspace, and nothing else.
+        const teamLead = await resolveTeamLeadAccess(base44.asServiceRole, user);
+        if (teamLead) {
+            const managerId = String(teamLead.managerId);
+            const teamRoutes = asArray(await retryDataRead(() => base44.asServiceRole.entities.SavedRoute.filter({
+                id: { $in: hidden }, manager_id: managerId
+            }, '-created_date', hidden.length)));
+            for (const route of teamRoutes) {
+                if (hidden.includes(route?.id) && String(route.manager_id || '') === managerId) byId.set(route.id, route);
+            }
+        }
+    }
     if (ids.some(id => !byId.has(id))) {
         throw new HttpError(403, 'route_access_denied', 'One of these routes is not visible to the authenticated account.');
     }
@@ -500,7 +515,7 @@ Deno.serve(async (req) => {
             if (!authorizedRoute) {
                 // A verified Team Lead may load any route in their manager's
                 // workspace; entity rules only show them their own routes.
-                const teamLead = await resolveTeamLeadAccess(base44.asServiceRole, user).catch(() => null);
+                const teamLead = await resolveTeamLeadAccess(base44.asServiceRole, user);
                 if (teamLead) {
                     const teamRoute = await retryDataRead(() => base44.asServiceRole.entities.SavedRoute.get(routeId)).catch(error => {
                         if (isTransientDataRead(error)) throw error;
