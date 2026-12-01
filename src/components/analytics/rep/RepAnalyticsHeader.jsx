@@ -1,6 +1,6 @@
 import React from 'react';
 import { format, startOfDay } from 'date-fns';
-import { Flame, BarChart3, CalendarDays, Navigation } from 'lucide-react';
+import { Flame, BarChart3, CalendarDays, Mail, Navigation } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
@@ -21,6 +21,8 @@ export default function RepAnalyticsHeader({
   showDateControls = true,
   onOpenRouteAnalytics,
   routeAnalyticsActive = false,
+  onOpenDirectMail = null,
+  directMailActive = false,
 }) {
   const [calendarOpen, setCalendarOpen] = React.useState(false);
 
@@ -66,6 +68,24 @@ export default function RepAnalyticsHeader({
             <Navigation className="h-3.5 w-3.5 shrink-0" />
             Route analytics
           </button>
+
+          {onOpenDirectMail && (
+            <button
+              type="button"
+              onClick={onOpenDirectMail}
+              aria-pressed={directMailActive}
+              aria-controls="analytics-results"
+              aria-label="Direct mail"
+              className={`md:hidden min-h-10 shrink-0 rounded-lg px-2.5 text-[10px] font-bold transition-colors flex items-center gap-1.5 ${
+                directMailActive
+                  ? 'bg-white text-black shadow-lg shadow-white/10'
+                  : 'border border-white/[0.07] bg-white/[0.03] text-gray-300 hover:text-white hover:bg-white/[0.06]'
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5 shrink-0" />
+              Mail
+            </button>
+          )}
         </div>
 
         {showDateControls && (

@@ -15,7 +15,8 @@ test('mobile Analytics keeps the three primary views visible without a swipe str
 
 test('Routes remains a desktop tab and uses an accessible mobile title-row entry', () => {
   assert.match(listSource, /const routesTab = \{ id: 'routes', label: 'Routes', icon: Navigation \}/);
-  assert.match(listSource, /tab\.id === routesTab\.id \? 'hidden md:flex' : 'flex'/);
+  assert.match(listSource, /const desktopOnlyTabIds = new Set\(\[routesTab\.id, directMailTab\.id\]\)/);
+  assert.match(listSource, /desktopOnlyTabIds\.has\(tab\.id\) \? 'hidden md:flex' : 'flex'/);
   assert.match(listSource, /showDateControls=\{isAnalyticsTab\}/);
   assert.match(listSource, /onOpenRouteAnalytics=\{\(\) => setActiveTab\(routesTab\.id\)\}/);
   assert.match(listSource, /routeAnalyticsActive=\{activeTab === routesTab\.id\}/);
