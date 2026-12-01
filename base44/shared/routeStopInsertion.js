@@ -11,12 +11,17 @@ function toRadians(value) {
   return (value * Math.PI) / 180;
 }
 
+const blank = (value) => value === null || value === undefined || value === '';
+
+// Same rule route loading uses (getRoutePropertiesByHashes): a missing value
+// is not latitude 0, and "null island" is not a house.
 export function hasRoutePoint(point) {
-  const lat = Number(point?.lat);
-  const lng = Number(point?.lng);
+  if (blank(point?.lat) || blank(point?.lng)) return false;
+  const lat = Number(point.lat);
+  const lng = Number(point.lng);
   return Number.isFinite(lat) && Number.isFinite(lng)
     && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
-    && !(lat === 0 && lng === 0);
+    && !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001);
 }
 
 export function milesBetween(a, b) {
@@ -43,9 +48,10 @@ export function isPropertyOnRoute(propertyHashes, property) {
  * The stop the new door should follow, chosen by the smallest added walking
  * distance (straight line) over every gap in the current order, including
  * before the first stop and after the last. Returns:
- *   { afterHash: string }  -> insert right after that stop
- *   { afterHash: null }    -> insert at the start of the route
- *   null                   -> no usable coordinates; append at the end
+ *   { afterHash: string, addedMiles }  -> insert right after that stop
+ *   { afterHash: null, addedMiles }    -> insert at the start of the route
+ *   null                               -> no usable coordinates; append at the end
+ * addedMiles is how much longer the walk gets, for the route's distance.
  */
 export function chooseInsertionPoint(orderedStops, newPoint, hashOf = (stop) => stop?.address_hash) {
   if (!hasRoutePoint(newPoint)) return null;
@@ -63,7 +69,7 @@ export function chooseInsertionPoint(orderedStops, newPoint, hashOf = (stop) => 
       : milesBetween(current, newPoint);
     if (cost < best.cost) best = { cost, afterHash: String(stops[index].hash) };
   }
-  return { afterHash: best.afterHash };
+  return { afterHash: best.afterHash, addedMiles: best.cost };
 }
 
 /**
@@ -86,6 +92,35 @@ export function insertHashIntoRoute(propertyHashes, newHash, placement) {
   }
   const next = [...hashes.slice(0, insertAt), hash, ...hashes.slice(insertAt)];
   return { hashes: next, added: true, position: insertAt };
+}
+
+// A detour longer than this is not a neighbor; the estimate is left alone.
+const MAX_ADDED_MILES = 50;
+
+/**
+ * The SavedRoute write for one added door. As with removing a stop, the saved
+ * road path and its verification describe the old stop list, so they are
+ * cleared rather than left claiming a route that no longer exists. The
+ * distance grows by the straight-line detour when the app could measure it.
+ */
+export function buildRouteStopAdditionUpdate(route, hashes, { addedMiles } = {}) {
+  const metrics = { ...(route?.metrics || {}), house_count: hashes.length };
+  const currentMiles = Number(metrics.distance);
+  const detourMiles = blank(addedMiles) ? NaN : Number(addedMiles);
+  if (Number.isFinite(currentMiles) && currentMiles >= 0
+    && Number.isFinite(detourMiles) && detourMiles >= 0 && detourMiles <= MAX_ADDED_MILES) {
+    metrics.distance = Math.round((currentMiles + detourMiles) * 100) / 100;
+  }
+  const metadata = { ...(route?.metadata || {}) };
+  delete metadata.road_geometry;
+  delete metadata.road_geometry_segments;
+  delete metadata.routing;
+  metadata.road_network_used = false;
+  metadata.road_verification = {
+    verdict: 'unknown', verified: false, reason: 'route_stop_added',
+    measured_road_miles: null, road_miles_saved: null,
+  };
+  return { property_hashes: hashes, metrics, metadata };
 }
 
 const CLOSED_ROUTE_STATUSES = new Set(['ARCHIVED', 'COMPLETED']);

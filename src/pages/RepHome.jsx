@@ -896,7 +896,7 @@ export default function RepHome() {
         route_id: activeRoute.id,
         address_hash: property?.address_hash,
         legacy_hash: property?.legacy_hash || undefined,
-        ...(placement ? { after_hash: placement.afterHash } : {}),
+        ...(placement ? { after_hash: placement.afterHash, added_miles: placement.addedMiles } : {}),
       });
       return response?.data || {};
     },

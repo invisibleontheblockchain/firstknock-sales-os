@@ -76,6 +76,8 @@ import useViewportMapProperties from '../components/map/useViewportMapProperties
 import { reoptimizeRoute } from '@/lib/reoptimizeRouteAction'; import { deleteSavedRoute } from '@/lib/deleteRouteAction';
 import { previewSavedRoadAwareBeta } from '@/lib/previewSavedRoadAwareBeta';
 import { applyRouteStopRemoval } from '@/lib/routeStopRemoval';
+import { applyRouteStopAddition, canAddStopToRoute } from '@/lib/routeStopAddition';
+import { useAddRouteStop } from '@/components/routes/AddRouteStopButton';
 import { buildRoadAwareGeneratedRoutes } from '@/lib/roadMatrixRouteGeneration'; import { requireUsableRouteContext } from '@/lib/routeContextGuard';
 import { computeAccountWorkingArea, readStoredMapView, storeMapView } from '@/lib/accountWorkingArea';
 import { ROUTE_HOMES_NOTICE_MAX_AGE_MS, routeHomesNoticeScope } from '@/lib/fieldBannerDismissal';
@@ -113,6 +115,10 @@ export default function Home() {
     const handleRouteStopRemoved = useCallback((saved) => {
         setActiveRoute(current => current?.id === saved.id ? applyRouteStopRemoval(current, saved) : current);
     }, []);
+    const handleRouteStopAdded = useCallback((saved, property, addressHash) => {
+        setActiveRoute(current => current?.id === saved.id ? applyRouteStopAddition(current, saved, property, addressHash) : current);
+    }, []);
+    const { add: addRouteStop } = useAddRouteStop();
     const [loadingSavedRouteId, setLoadingSavedRouteId] = useState(null);
     const [activeRouteSoldFilter, setActiveRouteSoldFilter] = useState('all');
     const [activeRoutePriceFilter, setActiveRoutePriceFilter] = useState('all');
@@ -682,6 +688,10 @@ export default function Home() {
     }, [userProperties, viewportProperties, localProperties, darkRoomProperties, fetchedProperties]);
 
     const savedRouteScope = useMemo(() => buildRepRouteScope(user), [user]);
+    // A rep on their own route (or the manager who owns it) can add a house they
+    // found in the field: from the house card, or straight from Add as Lead.
+    const canAddStopsToActiveRoute = useMemo(() => canAddStopToRoute(activeRoute, savedRouteScope), [activeRoute, savedRouteScope]);
+    const activeRouteIsMine = !!activeRoute?.assigned_to && savedRouteScope.assigneeIds.includes(String(activeRoute.assigned_to));
     const { data: savedRoutesRaw, isSuccess: savedRoutesReady, isPending: savedRoutesPending, isError: savedRoutesFailed, refetch: retrySavedRoutes } = useQuery({
         queryKey: [
             'savedRoutes',
@@ -2950,6 +2960,11 @@ export default function Home() {
                     queryClient.invalidateQueries({ queryKey: ['masterProperties'] }),
                     queryClient.invalidateQueries({ queryKey: ['localProperties'] }),
                 ])}
+                routeForNewLeads={canAddStopsToActiveRoute ? { name: activeRoute?.name } : null}
+                onAddToRoute={async (property) => {
+                    const added = await addRouteStop(activeRoute, property);
+                    if (added) handleRouteStopAdded(added.savedRoute, property, added.addressHash);
+                }}
             />
 
             {/* Filter Panel - ANALYZE MODE */}
@@ -3161,7 +3176,7 @@ export default function Home() {
             )}
 
 
-            <ManagerPropertyDetailSheet route={activeRoute} onRouteUpdated={handleRouteStopRemoved} selectedProperty={selectedProperty && selectedPropertyHistoryReady ? withDerivedStatus([selectedProperty], buildLogsByAddress(selectedPropertyLogs))[0] : null} setSelectedProperty={(next) => { setSelectedProperty(next); if (!next) setAppointmentPin(null); }} STATUS_COLORS={STATUS_COLORS} navigationApp={navigationApp} selectedPropertyLogs={selectedPropertyLogs} handleLogResult={handleLogResult} onClearInteraction={handleDeleteInteraction} onNoteSaved={() => queryClient.invalidateQueries({ queryKey: ['selectedPropertyHistory'] })} toast={toast} />
+            <ManagerPropertyDetailSheet route={activeRoute} onRouteUpdated={handleRouteStopRemoved} canAddToRoute={canAddStopsToActiveRoute} routeIsMine={activeRouteIsMine} onRouteStopAdded={handleRouteStopAdded} selectedProperty={selectedProperty && selectedPropertyHistoryReady ? withDerivedStatus([selectedProperty], buildLogsByAddress(selectedPropertyLogs))[0] : null} setSelectedProperty={(next) => { setSelectedProperty(next); if (!next) setAppointmentPin(null); }} STATUS_COLORS={STATUS_COLORS} navigationApp={navigationApp} selectedPropertyLogs={selectedPropertyLogs} handleLogResult={handleLogResult} onClearInteraction={handleDeleteInteraction} onNoteSaved={() => queryClient.invalidateQueries({ queryKey: ['selectedPropertyHistory'] })} toast={toast} />
             <KnockLimitSheet
                 open={showKnockLimitSheet}
                 mode={knockGateMode}

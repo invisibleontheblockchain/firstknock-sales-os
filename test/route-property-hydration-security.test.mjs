@@ -1103,12 +1103,50 @@ test('missing or foreign workspace tags and caller-forged import tags cannot aut
     {...serviceImportProperty,manager_id:undefined},
     {...serviceImportProperty,manager_id:'foreign-manager'},
     {...serviceImportProperty,created_by:'outsider@example.com'},
-    {...serviceImportProperty,data_source:'manual'},
+    {...serviceImportProperty,data_source:'provider'},
+    {...serviceImportProperty,data_source:'manual',manager_id:'foreign-manager'},
+    {...serviceImportProperty,data_source:'manual',created_by:'outsider@example.com'},
   ]) {
     const {handler}=loadHandler({user,route:serviceImportRoute,masterProperties:[property]});
     const {result}=await invoke(handler,{route_id:serviceImportRoute.id,address_hashes:serviceImportRoute.property_hashes});
     assert.equal(result.count,0);
   }
+});
+
+// A rep saves a house as a lead and adds it to the route (addStopToRoute). The
+// lead exists only in Base44, created by the server for the team.
+test('a lead a rep added to a route loads for the rep, the manager and the rest of the team', async () => {
+  const lead={id:'lead-property',address_hash:'lead_hash',manager_id:'manager_1',created_by:'service+runtime-id@no-reply.base44.com',data_source:'manual',lat:28.71,lng:-81.31};
+  const pulled={id:'provider-property',address_hash:'provider-hash',lat:28.7,lng:-81.3};
+  const precisionRoute={...serviceImportRoute,id:'precision-route',created_by:'service+runtime-id@no-reply.base44.com',property_hashes:['provider-hash','lead_hash'],metadata:{source:'precision_generation_job'}};
+  const importRoute={...serviceImportRoute,property_hashes:['import_hash','lead_hash']};
+  for (const user of [
+    {id:'manager_1',email:'manager@example.com',role:'user'},
+    {id:'rep_1',email:'rep@example.com',role:'user',data:{team_manager_id:'manager_1'}},
+    {id:'rep_2',email:'teammate@example.com',role:'user',data:{team_manager_id:'manager_1'}},
+  ]) {
+    const precision=loadHandler({user,route:precisionRoute,workspaceRows:[pulled],masterProperties:[lead]});
+    const first=await invoke(precision.handler,{route_id:precisionRoute.id,address_hashes:precisionRoute.property_hashes});
+    assert.equal(first.response.status,200);
+    assert.deepEqual(first.result.properties.map(property=>property.id),['provider-property','lead-property']);
+
+    const imported=loadHandler({user,route:importRoute,masterProperties:[serviceImportProperty,lead]});
+    const second=await invoke(imported.handler,{route_id:importRoute.id,address_hashes:importRoute.property_hashes});
+    assert.deepEqual(second.result.properties.map(property=>property.id),['import-property','lead-property']);
+  }
+  // The map's one-call overview of imported routes includes the lead too.
+  const overview=loadHandler({user:{id:'manager_1',email:'manager@example.com',role:'user'},route:importRoute,masterProperties:[serviceImportProperty,lead]});
+  const {result}=await invoke(overview.handler,{route_ids:[importRoute.id]});
+  assert.deepEqual(result.routes[0].properties.map(property=>property.id),['import-property','lead-property']);
+});
+
+test('another team cannot read a lead by putting its hash on their own route', async () => {
+  const lead={id:'lead-property',address_hash:'lead_hash',manager_id:'manager_1',created_by:'service+runtime-id@no-reply.base44.com',data_source:'manual',lat:28.71,lng:-81.31};
+  const user={id:'other-manager',email:'other@example.com',role:'user'};
+  const route={id:'their-route',manager_id:'other-manager',created_by:user.email,created_date:'2026-10-02T19:08:28.934Z',property_hashes:['lead_hash'],metadata:{source:'precision_generation_job'}};
+  const {handler}=loadHandler({user,route,masterProperties:[lead]});
+  const {result}=await invoke(handler,{route_id:route.id,address_hashes:route.property_hashes});
+  assert.equal(result.count,0);
 });
 
 test('a caller-visible route with a forged foreign manager cannot expose that manager service imports', async () => {
