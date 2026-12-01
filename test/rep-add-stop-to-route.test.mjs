@@ -162,6 +162,7 @@ function loadAddStop({
   masterPropertyError = null,
   sqlError = null,
   writeResult = null,
+  versionNeverMatches = false,
 } = {}) {
   let handler;
   let stored = route ? structuredClone(route) : null;
@@ -197,6 +198,7 @@ function loadAddStop({
           calls.updateMany.push({ query, operation });
           if (beforeWrite) beforeWrite(stored, touch, calls.updateMany.length - 1);
           if (writeResult) return writeResult;
+          if (versionNeverMatches) return { success: true, updated: 0, has_more: false };
           const matches = Object.entries(query).every(([field, value]) => stored[field] === value);
           if (!matches) return { success: true, updated: 0, has_more: false };
           Object.assign(stored, structuredClone(operation.$set));
@@ -233,7 +235,7 @@ function loadAddStop({
     routeAcceptsNewStops,
     Deno: { env: { get: () => 'postgres://test' }, serve: (candidate) => { handler = candidate; } },
     Response,
-    console: { error: (...args) => calls.logs.push(args.join(' ')), warn() {}, log() {} },
+    console: { error: (...args) => calls.logs.push(args.join(' ')), warn: (...args) => calls.logs.push(args.join(' ')), log() {} },
   });
   const add = async (body) => {
     const response = await handler({ json: async () => ({ route_id: 'route_1', ...body }) });
@@ -373,6 +375,21 @@ test('a write the database does not confirm is reported, not assumed', async () 
     assert.equal(body.error, 'route_write_unconfirmed');
     assert.deepEqual(route().property_hashes, ['a', 'b', 'c']);
   }
+});
+
+// The conditional write is new and has only run against a stand-in database.
+// If the real one never matches a route on its version, reps must still be able
+// to add a door, and a real conflict must still be respected.
+test('a version check that never matches an unchanged route does not lock reps out', async () => {
+  const { add, calls, route } = loadAddStop({ masterProperties: [manualLead()], versionNeverMatches: true });
+  const { status, body } = await add({ address_hash: 'lead-hash', after_hash: 'a' });
+  assert.equal(status, 200);
+  assert.equal(body.added, true);
+  assert.deepEqual(route().property_hashes, ['a', 'lead-hash', 'b', 'c']);
+  // One conditional try, then one direct write once the route read back unchanged.
+  assert.equal(calls.updateMany.length, 1);
+  assert.equal(calls.update.length, 1);
+  assert.ok(calls.logs.some((line) => line.includes('conditional write did not match')));
 });
 
 test('a very old route with no version is written, then read back', async () => {

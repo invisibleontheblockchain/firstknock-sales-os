@@ -251,6 +251,8 @@ Deno.serve(async (req) => {
       throw new HttpError(403, "This house isn't in your team's records yet. Save it as a lead first.", 'property_not_in_workspace');
     }
 
+    // The version the previous attempt read and was told had changed.
+    let lostOn: string | null = null;
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
       const latest = attempt === 0 ? route : await service.entities.SavedRoute.get(routeId);
       if (!latest || String(latest.manager_id || '') !== String(route.manager_id)) {
@@ -267,7 +269,18 @@ Deno.serve(async (req) => {
         throw new HttpError(409, `Routes are limited to ${MAX_HOMES_PER_ROUTE} houses.`, 'route_full');
       }
       const update = buildRouteStopAdditionUpdate(latest, result.hashes, { addedMiles: body.added_miles });
-      if (!(await writeIfUnchanged(service, latest, update))) continue;
+      const version = String(latest.updated_date || '');
+      if (lostOn !== null && lostOn === version) {
+        // Told the route had changed, yet it reads back as the very same
+        // version: nobody else wrote, the version comparison itself did not
+        // match. Write it directly rather than refuse a rep forever; the
+        // read-back below still confirms the door landed.
+        console.warn('addStopToRoute: conditional write did not match an unchanged route; writing directly.', routeId);
+        await service.entities.SavedRoute.update(latest.id, update);
+      } else if (!(await writeIfUnchanged(service, latest, update))) {
+        lostOn = version;
+        continue;
+      }
       const saved = await service.entities.SavedRoute.get(latest.id);
       const savedHashes = (saved?.property_hashes || []).map(String);
       if (savedHashes.includes(routeHash)) {
