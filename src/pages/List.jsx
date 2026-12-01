@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, BarChart3, DollarSign, Loader2, Navigation, Sparkles } from 'lucide-react';
+import { AlertTriangle, BarChart3, DollarSign, Loader2, Mail, Navigation, Sparkles } from 'lucide-react';
 import { startOfDay, subDays } from 'date-fns';
 import { buildLogsByAddress, withDerivedStatus } from '@/components/logic/routePropertyStatus';
 import { hydrateRoutesForMap } from '@/components/logic/routeHydration';
@@ -47,6 +47,8 @@ import RepAnalyticsPipeline from '@/components/analytics/rep/RepAnalyticsPipelin
 import RepAdvancedAnalytics from '@/components/analytics/rep/RepAdvancedAnalytics';
 import RevenueMetrics from '@/components/analytics/rep/RevenueMetrics';
 import SalesEditor from '@/components/analytics/SalesEditor';
+import DirectMailPanel from '@/components/analytics/DirectMailPanel';
+import { getDirectMailCapability } from '@/api/lobDirectMail';
 import { normalizeSaleEmail, salesLogBelongsToScope } from '@/components/analytics/salesManagement';
 import { filterKnockActivityLogs } from '@/lib/interactionLogs';
 
@@ -74,6 +76,7 @@ export default function ListPage() {
     const isAnalyticsTab = activeTab === 'performance' || activeTab === 'advanced';
     const isSalesTab = activeTab === 'sales';
     const isRoutesTab = activeTab === 'routes';
+    const isDirectMailTab = activeTab === 'direct-mail';
     const dateWindow = useMemo(
         () => getAnalyticsDateWindow({ dateDays, selectedDate }),
         [dateDays, selectedDate]
@@ -130,6 +133,16 @@ export default function ListPage() {
     const myRepIds = [...new Set([user?.id, ...currentTeamMemberIds].filter(Boolean))];
     const myRepIdsKey = myRepIds.join(',');
     const managerAnalytics = isManagerAccount(user);
+    // Direct mail pushes route homes into FirstKnock's Lob account, so the
+    // backend decides who sees it (Base44 admins, or LOB_DIRECT_MAIL_ALLOWED_EMAILS).
+    const { data: directMailCapability } = useQuery({
+        queryKey: ['lobDirectMail', 'capability', user?.id],
+        queryFn: getDirectMailCapability,
+        enabled: userReady && managerAnalytics,
+        staleTime: 1000 * 60 * 10,
+        retry: false,
+    });
+    const directMailEnabled = managerAnalytics && directMailCapability?.allowed === true;
     const { data: salesTeamMembersRaw = [], isLoading: salesMembersLoading } = useQuery({
         queryKey: ['teamMembers', 'salesManager', tenantManagerId, userEmail],
         queryFn: async () => {
@@ -205,7 +218,7 @@ export default function ListPage() {
             return dedupeEntities(rows)
                 .filter((log) => personalRecordBelongsToCurrentAccount(log, user));
         },
-        enabled: userReady && !!userEmail && !isSalesTab,
+        enabled: userReady && !!userEmail && !isSalesTab && !isDirectMailTab,
     });
     const logs = toEntityArray(logsRaw);
     const activityLogs = useMemo(() => filterKnockActivityLogs(logs), [logs]);
@@ -434,12 +447,12 @@ export default function ListPage() {
     }, [activityLogs, filteredLogs, filteredAppointments, analyticsProperties, routeManifestProperties, territorySummary, savedRoutes, selectedDate]);
 
     const isLoading = userLoading || identityLoading || routesLoading || (isAnalyticsTab && (propsLoading || logsLoading || apptsLoading)) || (isRoutesTab && logsLoading) || (isSalesTab && (salesMembersLoading || salesLogsLoading));
-    const hasAnalyticsError = userError || identityError || routesError || (isSalesTab ? salesLogsError : logsError) || (isAnalyticsTab && (apptsError || propsError));
+    const hasAnalyticsError = userError || identityError || routesError || (isSalesTab ? salesLogsError : !isDirectMailTab && logsError) || (isAnalyticsTab && (apptsError || propsError));
 
     const retryAnalytics = () => {
         if (userError) refetchUser();
         if (identityError) refetchIdentity();
-        if (!isSalesTab) refetchLogs();
+        if (!isSalesTab && !isDirectMailTab) refetchLogs();
         if (routesError) refetchRoutes();
         if (isAnalyticsTab && propsError) refetchProperties();
         if (isAnalyticsTab) refetchAppointments();
@@ -452,7 +465,11 @@ export default function ListPage() {
         { id: 'sales', label: 'Sales', icon: DollarSign },
     ];
     const routesTab = { id: 'routes', label: 'Routes', icon: Navigation };
-    const tabs = [...primaryTabs, routesTab];
+    const directMailTab = { id: 'direct-mail', label: 'Direct Mail', icon: Mail };
+    // Direct Mail sits fourth, beside Routes; both are desktop tabs with a
+    // mobile entry in the Analytics title row.
+    const tabs = [...primaryTabs, ...(directMailEnabled ? [directMailTab] : []), routesTab];
+    const desktopOnlyTabIds = new Set([routesTab.id, directMailTab.id]);
 
     return (
         <div className="h-full flex flex-col bg-[#09090b]">
@@ -474,7 +491,7 @@ export default function ListPage() {
                                     onClick={() => setActiveTab(tab.id)}
                                     aria-pressed={isActive}
                                     aria-controls="analytics-results"
-                                    className={`${tab.id === routesTab.id ? 'hidden md:flex' : 'flex'} flex-1 min-w-0 md:min-w-[100px] py-2 px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold transition-all duration-200 items-center justify-center gap-1 sm:gap-2 ${
+                                    className={`${desktopOnlyTabIds.has(tab.id) ? 'hidden md:flex' : 'flex'} flex-1 min-w-0 md:min-w-[100px] py-2 px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold transition-all duration-200 items-center justify-center gap-1 sm:gap-2 ${
                                         isActive
                                             ? 'bg-white text-black shadow-lg shadow-white/10'
                                             : 'text-gray-500 hover:text-white hover:bg-white/5'
@@ -501,6 +518,8 @@ export default function ListPage() {
                     showDateControls={isAnalyticsTab}
                     onOpenRouteAnalytics={() => setActiveTab(routesTab.id)}
                     routeAnalyticsActive={activeTab === routesTab.id}
+                    onOpenDirectMail={directMailEnabled ? () => setActiveTab(directMailTab.id) : null}
+                    directMailActive={activeTab === directMailTab.id}
                 />
 
                 <div id="analytics-results" role="region" aria-label="Analytics results" aria-busy={isLoading}>
@@ -582,6 +601,12 @@ export default function ListPage() {
                         {activeTab === 'routes' && (
                             <div className="p-3 md:p-6 max-w-7xl mx-auto pb-24">
                                 <RouteProgress routes={savedRoutes} logs={logs} />
+                            </div>
+                        )}
+
+                        {activeTab === 'direct-mail' && directMailEnabled && (
+                            <div className="p-2.5 md:p-5 max-w-7xl mx-auto pb-24">
+                                <DirectMailPanel routes={savedRoutes} user={user} capability={directMailCapability} />
                             </div>
                         )}
                         </>

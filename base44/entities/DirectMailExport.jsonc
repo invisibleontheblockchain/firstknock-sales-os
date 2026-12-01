@@ -1,0 +1,116 @@
+{
+  "name": "DirectMailExport",
+  "type": "object",
+  "properties": {
+    "manager_id": {
+      "type": "string",
+      "description": "Workspace (manager user ID) whose route homes were sent to Lob"
+    },
+    "requested_by_user_id": {
+      "type": "string",
+      "description": "Base44 user ID of the person who sent the homes"
+    },
+    "requested_by_email": {
+      "type": "string"
+    },
+    "batch_id": {
+      "type": "string",
+      "description": "One direct mail pull; a large pull is written as several rows sharing this ID"
+    },
+    "lob_mode": {
+      "type": "string",
+      "enum": [
+        "test",
+        "live",
+        "unknown"
+      ],
+      "description": "Whether the Lob API key was a test or live key when these homes were sent"
+    },
+    "recipient_mode": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "resident"
+      ]
+    },
+    "route_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sent_hashes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "FirstKnock address hashes Lob confirmed, in the same order as lob_address_ids"
+    },
+    "lob_address_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Lob address IDs (adr_...) created for sent_hashes"
+    },
+    "sent_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failed_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "address_hash": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "manager_id",
+    "batch_id",
+    "sent_count"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.manager_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
