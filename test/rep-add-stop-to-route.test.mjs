@@ -484,6 +484,9 @@ test('add-to-route is offered to the assigned rep and the owning manager, on ope
   assert.equal(routeCanTakeProperty({ property_hashes: ['a'] }, { address_hash: 'z' }), true);
   assert.equal(routeCanTakeProperty({ property_hashes: ['a', 'old'] }, { address_hash: 'new', legacy_hash: 'old' }), false);
   assert.equal(routeCanTakeProperty({ property_hashes: ['a'] }, {}), false);
+  // A route object with no saved stop list yet is never offered.
+  assert.equal(routeCanTakeProperty({ id: 'route_1', properties: [{ address_hash: 'a' }] }, { address_hash: 'z' }), false);
+  assert.equal(routeCanTakeProperty(null, { address_hash: 'z' }), false);
 });
 
 test('the Run Route tab sends the house to the backend and shows exactly what was saved', async () => {
@@ -519,8 +522,11 @@ test('the Run Route tab sends the house to the backend and shows exactly what wa
   assert.equal(route.properties.length, 3);
 
   await assert.rejects(addSavedRouteStop({ route: { ...route, isSaved: false }, property: house, client }), /Save this route/);
+  // Once the backend has added it, a failed reload says so instead of "could not be added".
   const unreadable = { ...client, entities: { SavedRoute: { get: async () => null } } };
-  await assert.rejects(addSavedRouteStop({ route, property: house, client: unreadable }), /could not be reloaded/);
+  await assert.rejects(addSavedRouteStop({ route, property: house, client: unreadable }), /was added, but the route could not be reloaded/);
+  const offline = { ...client, entities: { SavedRoute: { get: async () => { throw new Error('Network Error'); } } } };
+  await assert.rejects(addSavedRouteStop({ route, property: house, client: offline }), /was added, but the route could not be reloaded/);
 });
 
 test('the Run Route tab offers it from Add as Lead and from the house card', () => {

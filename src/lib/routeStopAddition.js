@@ -22,8 +22,15 @@ export function canAddStopToRoute(route, scope) {
     return !!assignee && (scope?.assigneeIds || []).map(text).includes(assignee);
 }
 
+/**
+ * Whether the house can be offered for this route: it has a record, and the
+ * route's saved stop list is loaded and does not hold it. A route object with
+ * no stop list (one still being built) is never offered, since every house
+ * would look like it was missing from it.
+ */
 export function routeCanTakeProperty(route, property) {
-    return propertyRouteAliases(property).length > 0 && !isPropertyOnRoute(route?.property_hashes, property);
+    if (!Array.isArray(route?.property_hashes)) return false;
+    return propertyRouteAliases(property).length > 0 && !isPropertyOnRoute(route.property_hashes, property);
 }
 
 function stopsInRouteOrder(route) {
@@ -53,8 +60,13 @@ export async function addSavedRouteStop({ route, property, client }) {
         ...(placement ? { after_hash: placement.afterHash, added_miles: placement.addedMiles } : {}),
     });
     const result = response?.data || {};
-    const saved = await client.entities.SavedRoute.get(route.id);
-    if (!Array.isArray(saved?.property_hashes)) throw new Error('The route was saved, but it could not be reloaded. Refresh to see it.');
+    // From here the house is on the route. A failed reload must say so, not
+    // read as "could not be added" and invite a second tap.
+    const reloadFailed = () => new Error(result.already_on_route
+        ? 'This house is already on the route, but the route could not be reloaded. Refresh to see it.'
+        : 'The house was added, but the route could not be reloaded. Refresh to see it.');
+    const saved = await client.entities.SavedRoute.get(route.id).catch(() => { throw reloadFailed(); });
+    if (!Array.isArray(saved?.property_hashes)) throw reloadFailed();
     return {
         savedRoute: saved,
         alreadyOnRoute: result.already_on_route === true,
