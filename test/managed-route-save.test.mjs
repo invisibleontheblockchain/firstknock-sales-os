@@ -13,7 +13,7 @@ const source = readFileSync(new URL('../base44/functions/createManagedRoute/entr
 const manager = { id: 'manager-1', role: 'user', app_role: 'manager', full_name: 'Manager', email: 'manager@example.com' };
 const payload = { name: 'Generated homes', manager_id: manager.id, assigned_to: manager.id,
   property_hashes: ['home-a', 'home-b'], route_mode: 'precision', metrics: { distance: 1.5, house_count: 2 } };
-function harness({ actor = manager, stored = actor, member = null, job = null, routes = [], createError } = {}) {
+function harness({ actor = manager, stored = actor, member = null, job = null, routes = [], createError, teamLead = null } = {}) {
   const writes = [];
   const records = [...routes];
   const account = stored ? { ...stored } : null;
@@ -46,7 +46,7 @@ function harness({ actor = manager, stored = actor, member = null, job = null, r
   } } };
   let handler;
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(compiled.replace(/^import .*;\s*$/gm, ''), {
+  vm.runInNewContext(compiled.replace(/^import .*;\s*$/gm, ''), { resolveTeamLeadAccess: async () => teamLead,
     createClientFromRequest: () => client, loadAuthoritativeUser, isPrecisionJob, precisionJobBelongsToSubject, isValidRoutePoint, isRepAccount, tenantManagerId,
     Response, crypto, Client, console: { error() {}, warn() {} }, Deno: { env: { get: () => 'postgresql://test' }, serve: callback => { handler = callback; } },
   });
@@ -121,6 +121,43 @@ test('a rep saves a precision route into the team workspace and a retry reuses i
   assert.equal(replay.data.route.id, 'team-route');
   assert.equal(replay.data.already_saved, true);
   assert.equal(retry.writes.length, 0);
+});
+
+// Team Lead: a rep the manager trusts to build and hand out routes.
+test('a Team Lead builds routes for teammates and the manager; an ordinary rep still cannot', async () => {
+  const lead = { id: 'lead-1', role: 'user', app_role: 'rep', team_manager_id: manager.id, full_name: 'Lead', email: 'lead@example.com' };
+  const teammate = { id: 'member-2', manager_id: manager.id, user_id: 'rep-2', status: 'active', name: 'Teammate', email: 'mate@example.com' };
+  const grant = { managerId: manager.id, manager };
+  const job = { id: 'job-manager', status: 'completed', mode_tag: 'PRECISION_TARGET', precision_usage_user_id: manager.id, polygon: [] };
+  const route = { ...payload, metadata: { precision_area: { job_id: job.id, polygon: [] }, team_lead_creator_id: 'forged' } };
+
+  // For a teammate, from the manager's pulled homes.
+  const forTeammate = harness({ actor: lead, member: teammate, job, teamLead: grant });
+  const saved = await forTeammate.run({ ...route, assigned_to: teammate.id });
+  assert.equal(saved.status, 200);
+  assert.equal(forTeammate.writes[0].manager_id, manager.id);
+  assert.equal(forTeammate.writes[0].assigned_to, teammate.id);
+  assert.equal(forTeammate.writes[0].assigned_to_name, 'Teammate');
+  // Stamped by the server, so they can undo their own route later; a forged stamp is replaced.
+  assert.equal(forTeammate.writes[0].metadata.team_lead_creator_id, lead.id);
+
+  // For the manager, who has no roster row to look up.
+  const forManager = harness({ actor: lead, member: null, job, teamLead: grant });
+  const handed = await forManager.run({ ...route, assigned_to: manager.id });
+  assert.equal(handed.status, 200);
+  assert.equal(forManager.writes[0].assigned_to, manager.id);
+  assert.equal(forManager.writes[0].assigned_to_name, 'Manager');
+
+  // Not into another workspace, and not to someone off the team.
+  assert.equal((await harness({ actor: lead, member: teammate, job, teamLead: { managerId: 'other-manager', manager } }).run({ ...route, assigned_to: teammate.id })).status, 403);
+  assert.equal((await harness({ actor: lead, member: { ...teammate, manager_id: 'other-manager' }, job, teamLead: grant }).run({ ...route, assigned_to: teammate.id })).status, 403);
+
+  // Without the grant the same rep is an ordinary rep: no routes for other people, no manager imports.
+  const ownSeat = { id: 'member-1', manager_id: manager.id, user_id: lead.id, status: 'active', email: lead.email };
+  const plain = harness({ actor: lead, member: ownSeat, job });
+  assert.equal((await plain.run({ ...route, assigned_to: teammate.id })).status, 403);
+  assert.equal((await plain.run({ ...route, assigned_to: lead.id })).status, 403);
+  assert.equal(plain.writes.length, 0);
 });
 
 test('personal anchors and their road geometry never reach a shared route', async () => {

@@ -1,4 +1,5 @@
 import { isManagerAccount } from '../../lib/roles.js';
+import { isTeamLeadUser } from '../../lib/teamLeadMode.js';
 
 const DEFAULT_ROUTE_PAGE_SIZE = 200;
 const DEFAULT_ROUTE_MAX_PAGES = 50;
@@ -29,11 +30,22 @@ function routeKey(route = {}, index = 0) {
   ].map((value) => normalizeId(value)).join('\u0000');
 }
 
-export function buildRepRouteScope(user, teamMemberMatches = []) {
+/**
+ * @param {{ teamWorkspace?: boolean }} [options] teamWorkspace: false keeps a
+ *   Team Lead scoped to the routes assigned to them. Knock Mode uses it: there
+ *   a Team Lead is a rep walking their own route, and must not open on a
+ *   teammate's route just because they are allowed to see it on the map.
+ */
+export function buildRepRouteScope(user, teamMemberMatches = [], { teamWorkspace = true } = {}) {
   const userId = normalizeId(user?.id);
   const userEmail = normalizeEmail(user?.email || user?.data?.email);
-  const managerAccount = isManagerAccount(user);
-  let managerId = managerAccount
+  const ownManagerAccount = isManagerAccount(user);
+  // On the map and the Team page a Team Lead sees their manager's whole
+  // workspace, like the manager does; the teamLeadRoutes gateway enforces
+  // that server-side.
+  const teamLead = teamWorkspace && !ownManagerAccount && isTeamLeadUser(user);
+  const managerAccount = ownManagerAccount || teamLead;
+  let managerId = ownManagerAccount
     ? userId
     : normalizeId(user?.team_manager_id || user?.data?.team_manager_id);
 
@@ -65,6 +77,7 @@ export function buildRepRouteScope(user, teamMemberMatches = []) {
     userEmail,
     managerId: managerId || null,
     managerAccount,
+    teamLead,
     primaryTeamMember,
     teamMemberIds,
     assigneeIds,

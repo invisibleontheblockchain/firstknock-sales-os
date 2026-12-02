@@ -19,6 +19,8 @@ export function isManagerAccount(user) {
   return isOwnerAccount(user) || appRole === 'manager' || appRole === 'admin' || accountRole === 'manager' || accountRole === 'admin';
 }
 
+export { isTeamLeadUser as isTeamLeadAccount } from './teamLeadMode.js';
+
 export function isRepAccount(user) {
   return !!user && !isManagerAccount(user) && getAppRole(user) === 'rep';
 }

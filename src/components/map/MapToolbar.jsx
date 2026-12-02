@@ -14,7 +14,8 @@ import { FOLLOW_UP_STATUSES, getRouteOutcomeStats, getRerunHashes, getRerunPrope
 import { base44 } from '@/api/base44Client';
 import RouteAnchorSettings from '@/components/map/RouteAnchorSettings';
 import { mergeAnchoredRoute } from '@/lib/routeAnchorState';
-import { isManagerAccount } from '@/lib/roles';
+import { getManagerIdForAccount, isManagerAccount } from '@/lib/roles';
+import { isTeamLeadUser } from '@/lib/teamLeadMode';
 import { useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuCheckboxItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { OptimizeRouteChoices, OptimizeRouteTrigger } from './OptimizeRouteInline';
@@ -95,6 +96,7 @@ export default function MapToolbar({
 }) {
   const queryClient = useQueryClient();
   const hasDrawnArea = drawnPolygon && drawnPolygon.length > 2;
+  const teamLead = isTeamLeadUser(user);
   const routeSelectClass = "h-6 md:h-7 text-[10px] md:text-[11px] font-extrabold rounded-lg px-2 md:px-2.5 outline-none cursor-pointer shrink-0 bg-[#050505]/95 border border-white/15 text-white shadow-[0_8px_24px_rgba(0,0,0,0.35)] hover:border-[#2EEB57]/50 hover:bg-[#0D0D0D] focus:border-[#2EEB57] focus:ring-2 focus:ring-[#2EEB57]/20 transition-all";
   const routeSelectAccentClass = `${routeSelectClass} border-[#2EEB57]/35 text-[#86efac]`;
   const routeSelectStyle = { backgroundColor: '#050505', color: '#F9FAFB', colorScheme: 'dark', WebkitAppearance: 'menulist' };
@@ -303,7 +305,8 @@ export default function MapToolbar({
       route_origin_mode: 'none',
       assigned_to: activeRoute.assigned_to || user.id,
       assigned_to_name: activeRoute.assigned_to_name || user.full_name || 'Me',
-      manager_id: user.id
+      // A Team Lead saves into their manager's workspace.
+      manager_id: teamLead ? (getManagerIdForAccount(user) || user.id) : user.id
     });
     queryClient.invalidateQueries({ queryKey: ['savedRoutes'] });
     setActiveRoute((prev) => prev ? { ...prev, name: routeName } : prev);
@@ -370,7 +373,7 @@ export default function MapToolbar({
   const isCompletedRoute = activeRoute?.status === 'COMPLETED';
   const assignedTeamMember = teamMembers.find(member => activeRoute?.assigned_to
     && (member.id === activeRoute.assigned_to || member.user_id === activeRoute.assigned_to));
-  const canManageRepAnchor = isManagerAccount(user) && !isCompletedRoute
+  const canManageRepAnchor = (isManagerAccount(user) || isTeamLeadUser(user)) && !isCompletedRoute
     && !!assignedTeamMember && !routeBelongsToActingUser(activeRoute, user, teamMembers);
   const selectedAssigneeId = activeRoute?.assigned_to
     ? routeBelongsToActingUser(activeRoute, user, teamMembers)
@@ -877,7 +880,10 @@ export default function MapToolbar({
             <>
               <Button
                 onClick={() => {
-                  if (hasDrawnArea) {
+                  if (hasDrawnArea && teamLead) {
+                    // Team Leads build from homes already pulled; pulls stay with the manager.
+                    setShowCompare(true);
+                  } else if (hasDrawnArea) {
                     setShowCompare(false);
                     window.dispatchEvent(new CustomEvent('fk-open-precision-pull'));
                   } else {
@@ -891,7 +897,7 @@ export default function MapToolbar({
                                       {routesGenerating ?
                 <><Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> BUILDING</> :
                 hasDrawnArea ?
-                <><Zap className="w-4 h-4 mr-1.5" /> PULL DATA</> :
+                <><Zap className="w-4 h-4 mr-1.5" /> {teamLead ? 'BUILD ROUTES' : 'PULL DATA'}</> :
 
 
                 <><Navigation className="w-4 h-4 mr-1.5" /> DRAW</>

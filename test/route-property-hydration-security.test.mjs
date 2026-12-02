@@ -37,6 +37,10 @@ function loadHandler({
   managerGet,
   fetchJobs = {},
   teamMembers = [],
+  // A verified Team Lead grant for the caller, and the routes only the service role can read.
+  teamLead = null,
+  teamLeadError = null,
+  serviceRoutes = [],
 } = {}) {
   let handler;
   const sqlCalls = [];
@@ -94,6 +98,11 @@ function loadHandler({
     asServiceRole: {
       entities: {
         MasterProperty: { filter: filterMasterProperty },
+        SavedRoute: {
+          get: async (id) => serviceRoutes.find(item => item.id === id) || null,
+          filter: async (query) => serviceRoutes.filter(item => (query.id?.$in || [query.id]).includes(item.id)
+            && (!query.manager_id || item.manager_id === query.manager_id)),
+        },
         FetchJob: { get: async (id) => fetchJobs[id] || null },
         TeamMember: {
           filter: async (query) => teamMembers.filter(member => Object.entries(query)
@@ -114,6 +123,7 @@ function loadHandler({
   const sandbox = {
     createClientFromRequest: () => base44,
     neon: () => sql,
+    resolveTeamLeadAccess: async () => { if (teamLeadError) throw teamLeadError; return teamLead; },
     Deno: {
       env: { get: () => databaseUrl },
       serve: (candidate) => { handler = candidate; },
@@ -1455,4 +1465,60 @@ test('a rep who left the team still has their past pull searched for the team ro
   });
   const { result } = await invoke(handler, { address_hashes: route.property_hashes, route_id: route.id });
   assert.equal(result.count, 1);
+});
+
+// A Team Lead is a rep, so entity rules show them only their own routes. The
+// backend loads the rest of their manager's workspace for them, and nothing else.
+const teamLeadUser = { id: 'lead_1', email: 'lead@example.com', role: 'user', team_lead: true, data: { team_manager_id: 'manager_1' } };
+const teammateImportRoute = { ...serviceImportRoute, id: 'teammate-import', assigned_to: 'member_2' };
+const secondImportRoute = { ...serviceImportRoute, id: 'second-import', assigned_to: 'member_3', property_hashes: ['import_hash_2'] };
+const secondImportProperty = { ...serviceImportProperty, id: 'import-property-2', address_hash: 'import_hash_2' };
+
+test('a Team Lead loads a teammate route and the map overview of imported routes', async () => {
+  const options = {
+    user: teamLeadUser, route: null, visibleOwnerRoutes: [],
+    teamLead: { managerId: 'manager_1' },
+    serviceRoutes: [teammateImportRoute, secondImportRoute],
+    masterProperties: [serviceImportProperty, secondImportProperty],
+  };
+  const single = loadHandler(options);
+  const one = await invoke(single.handler, { route_id: teammateImportRoute.id, address_hashes: teammateImportRoute.property_hashes });
+  assert.equal(one.response.status, 200);
+  assert.deepEqual(one.result.properties.map(property => property.id), ['import-property']);
+
+  // The map asks for several imported routes in one call. This used to be
+  // refused for a Team Lead, which failed every route pin on their map.
+  const overview = loadHandler(options);
+  const many = await invoke(overview.handler, { route_ids: [teammateImportRoute.id, secondImportRoute.id] });
+  assert.equal(many.response.status, 200);
+  assert.deepEqual(many.result.routes.map(route => [route.id, route.properties.map(property => property.id)]), [
+    ['teammate-import', ['import-property']],
+    ['second-import', ['import-property-2']],
+  ]);
+});
+
+test('a Team Lead cannot load another team\'s routes, and a plain rep gains nothing', async () => {
+  const foreignRoute = { ...serviceImportRoute, id: 'foreign-import', manager_id: 'other-manager' };
+  const base = { user: teamLeadUser, route: null, visibleOwnerRoutes: [], masterProperties: [serviceImportProperty] };
+  for (const options of [
+    { ...base, teamLead: { managerId: 'manager_1' }, serviceRoutes: [foreignRoute] },           // another company's route
+    { ...base, teamLead: null, serviceRoutes: [teammateImportRoute] },                          // no grant behind the flag
+    { ...base, teamLead: { managerId: 'other-manager' }, serviceRoutes: [teammateImportRoute] }, // grant for a different team
+  ]) {
+    const routeId = options.serviceRoutes[0].id;
+    const single = await invoke(loadHandler(options).handler, { route_id: routeId, address_hashes: ['import_hash'] });
+    assert.equal(single.response.status, 403);
+    const overview = await invoke(loadHandler(options).handler, { route_ids: [routeId] });
+    assert.equal(overview.response.status, 403);
+    assert.equal(overview.result.routes, undefined);
+  }
+});
+
+test('when Team Lead access cannot be checked the map is told to retry, not that the route is missing', async () => {
+  const unavailable = Object.assign(new Error('FirstKnock is busy right now. Please try again in a moment.'), { status: 503, code: 'temporarily_unavailable' });
+  const options = { user: teamLeadUser, route: null, visibleOwnerRoutes: [], teamLeadError: unavailable, serviceRoutes: [teammateImportRoute], masterProperties: [serviceImportProperty] };
+  const single = await invoke(loadHandler(options).handler, { route_id: teammateImportRoute.id, address_hashes: ['import_hash'] });
+  assert.equal(single.response.status, 503);
+  const overview = await invoke(loadHandler(options).handler, { route_ids: [teammateImportRoute.id] });
+  assert.equal(overview.response.status, 503);
 });

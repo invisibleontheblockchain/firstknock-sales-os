@@ -6,6 +6,7 @@ import { startOfDay, subDays } from 'date-fns';
 import { buildLogsByAddress, withDerivedStatus } from '@/components/logic/routePropertyStatus';
 import { hydrateRoutesForMap } from '@/components/logic/routeHydration';
 import { isManagerAccount } from '@/lib/roles';
+import { isTeamLeadUser } from '@/lib/teamLeadMode';
 import { withReadDeadline } from '@/lib/readRequest';
 import {
     ANALYTICS_APPOINTMENT_FIELDS,
@@ -132,13 +133,16 @@ export default function ListPage() {
     const currentTeamMemberIds = teamMemberData.allIds || [];
     const myRepIds = [...new Set([user?.id, ...currentTeamMemberIds].filter(Boolean))];
     const myRepIdsKey = myRepIds.join(',');
-    const managerAnalytics = isManagerAccount(user);
+    // A Team Lead sees the same team results as the manager (Nick, Nov 2026).
+    const managerAnalytics = isManagerAccount(user) || isTeamLeadUser(user);
     // Direct mail pushes route homes into FirstKnock's Lob account, so the
     // backend decides who sees it (Base44 admins, or LOB_DIRECT_MAIL_ALLOWED_EMAILS).
+    // It is asked for only on a manager's own account: for a Team Lead the
+    // question is never sent, so the tab can never appear.
     const { data: directMailCapability } = useQuery({
         queryKey: ['lobDirectMail', 'capability', user?.id],
         queryFn: getDirectMailCapability,
-        enabled: userReady && managerAnalytics,
+        enabled: userReady && isManagerAccount(user),
         staleTime: 1000 * 60 * 10,
         retry: false,
     });
@@ -178,14 +182,14 @@ export default function ListPage() {
             const filters = [];
             let tenantFilter = null;
             if (myRepIds.length > 0) filters.push({ assigned_to: myRepIds });
-            if (isManagerAccount(user)) {
+            if (managerAnalytics) {
                 if (tenantManagerId) filters.push(tenantFilter = { manager_id: tenantManagerId });
                 if (user?.email) filters.push({ created_by: user.email });
             }
             const isVisible = (route) => {
                 const assignedToMe = route.assigned_to && myRepIds.includes(route.assigned_to);
                 if (assignedToMe && (!route.manager_id || recordBelongsToCurrentAccount(route, user))) return true;
-                return isManagerAccount(user) && recordBelongsToCurrentAccount(route, user);
+                return managerAnalytics && recordBelongsToCurrentAccount(route, user);
             };
             // The tenant read holds nearly every route; the overlapping reads
             // ask only for scope fields and fill in what it missed by id.

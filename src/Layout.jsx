@@ -12,6 +12,8 @@ import {
 import FirstAreaWalkthrough from '@/components/onboarding/FirstAreaWalkthrough';
 import { ThemeProvider, useTheme } from '@/components/theme/ThemeProvider';
 import { getAppRole, isManagerAccount, isRepAccount } from '@/lib/roles';
+import { TEAM_LEAD_DENIED_EVENT, isTeamLeadUser, setTeamLeadRouteMode } from '@/lib/teamLeadMode';
+import { toast } from 'sonner';
 import { clearFieldRoutesInspectionQueue } from '@/components/fieldroutes/fieldRoutesInspectionQueue';
 import { claimDeviceAreaStorage, clearDeviceAreaStorage, deviceAreaAccountId } from '@/lib/deviceAreaStorage';
 import RepLocationSharing from '@/components/team/RepLocationSharing';
@@ -62,6 +64,22 @@ function LayoutInner({ children }) {
   const { data: user, isLoading } = useQuery({ queryKey: ['user'], queryFn: () => base44.auth.me(), retry: false });
   const deviceAreaAccountRef = React.useRef(null);
   usePendingRouteSaves(user, queryClient);
+
+  // The server found no Team Lead grant behind this profile's Team Lead flag
+  // (turned off, or the rep was removed and added again). Drop the flag from
+  // the signed-in profile so every screen goes back to the rep view, and
+  // reload the route lists with ordinary rep access.
+  React.useEffect(() => {
+    const onTeamLeadDenied = () => {
+      queryClient.setQueryData(['user'], (current) => (current ? { ...current, team_lead: false } : current));
+      for (const key of ['savedRoutes', 'myRoutes', 'allRoutes', 'routeProperties']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      toast.info('Team Lead access is not active on this account, so you are seeing your own routes. Ask your manager if that is unexpected.', { id: 'team-lead-denied', duration: 8000 });
+    };
+    window.addEventListener(TEAM_LEAD_DENIED_EVENT, onTeamLeadDenied);
+    return () => window.removeEventListener(TEAM_LEAD_DENIED_EVENT, onTeamLeadDenied);
+  }, [queryClient]);
 
   React.useEffect(() => {
     const onCanvasDraftDirtyChanged = (event) => setCanvasDraftDirty(event?.detail?.dirty === true);
@@ -235,7 +253,11 @@ function LayoutInner({ children }) {
   const isRunRouteView = isPageActive('Home') && new URLSearchParams(window.location.search).get('runRoute') === '1';
   const isRoleSelectPage = currentPath.includes('RoleSelect');
   const appRole = getAppRole(user);
-  const isRepNav = isRepAccount(user);
+  // Team Leads get the manager menu (team map) but stay reps for billing,
+  // seats and team admin. Their route reads/writes go through the gateway.
+  const isTeamLead = isTeamLeadUser(user);
+  setTeamLeadRouteMode(isTeamLead, user?.id);
+  const isRepNav = isRepAccount(user) && !isTeamLead;
   const hasManagerAccess = isManagerAccount(user);
   if (!appRole && !hasManagerAccess && !isRoleSelectPage) {window.location.href = createPageUrl('RoleSelect');return null;}
 

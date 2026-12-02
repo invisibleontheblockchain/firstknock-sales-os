@@ -49,10 +49,12 @@ test('Canvas roster pagination has a bounded termination guard', async () => {
 test('Home wires Base44 limit and skip through the paginated Canvas roster loader', () => {
   const home = readFileSync(new URL('../src/pages/Home.jsx', import.meta.url), 'utf8');
   const routeBuilder = readFileSync(new URL('../src/components/map/RouteBuilderSettings.jsx', import.meta.url), 'utf8');
-  assert.match(home, /queryKey: \['teamMembers', user\?\.id\][\s\S]*?TeamMember\.filter\(\{ manager_id: user\.id \}, '-created_date', 250\)/);
-  assert.match(home, /queryKey: \['canvasTeamMembers', user\?\.id\]/);
+  assert.match(home, /queryKey: \['teamMembers', user\?\.id, teamWorkspaceId\][\s\S]*?TeamMember\.filter\(\{ manager_id: teamWorkspaceId \}, '-created_date', 250\)/);
+  assert.match(home, /queryKey: \['canvasTeamMembers', user\?\.id, teamWorkspaceId\]/);
   assert.match(home, /fetchAllCanvasTeamMembers\(\(limit, skip\) => \(/);
-  assert.match(home, /TeamMember\.filter\(\{ manager_id: user\.id \}, '-created_date', limit, skip\)/);
+  assert.match(home, /TeamMember\.filter\(\{ manager_id: teamWorkspaceId \}, '-created_date', limit, skip\)/);
+  // A Team Lead's team lists are their manager's; everyone else keeps their own id.
+  assert.match(home, /const teamWorkspaceId = teamLead \? \(getManagerIdForAccount\(user\) \|\| user\?\.id\) : user\?\.id;/);
   assert.match(home, /refetch: refetchCanvasTeamMembers/);
   assert.match(home, /onRefreshCanvasTeamMembers=\{refreshCanvasTeamMembers\}/);
   assert.match(routeBuilder, /onRefreshTeamMembers=\{onRefreshCanvasTeamMembers\}/);

@@ -2,6 +2,10 @@
   "name": "User",
   "type": "object",
   "properties": {
+    "team_lead": {
+      "type": "boolean",
+      "description": "Display hint only: true while this rep has an active TeamLeadGrant. Never used for access decisions."
+    },
     "precision_trial_bonus_credits": {
       "type": "integer", "minimum": 0, "maximum": 1000000,
       "description": "Service-managed cumulative one-time extra included Precision properties. Never renews or grants paid features.",

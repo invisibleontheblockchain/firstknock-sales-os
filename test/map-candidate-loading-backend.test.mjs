@@ -16,7 +16,7 @@ function handlerFor({ user = { email: 'manager@example.com', role: 'user' }, row
     const executable = ts.transpileModule(source, {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
     }).outputText.replace(/^import .*;\s*$/gm, '');
-    vm.runInNewContext(executable, {
+    vm.runInNewContext(executable, { resolveTeamLeadAccess: async () => null,
         Response, Request, console, neon: () => sql,
         createClientFromRequest: () => ({ auth: { me: async () => user } }),
         Deno: { env: { get: () => 'test-db' }, serve: value => { handler = value; } },

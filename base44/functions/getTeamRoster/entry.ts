@@ -132,7 +132,8 @@ function publicMember(member) {
     "role",
     "status",
     "color",
-    "profile_image_url"
+    "profile_image_url",
+    "team_lead"
   ].filter((key) => member[key] !== void 0).map((key) => [key, member[key]]));
 }
 Deno.serve(async (req) => {

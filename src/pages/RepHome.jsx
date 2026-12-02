@@ -265,8 +265,9 @@ export default function RepHome() {
     retry: shouldRetryRead,
   });
 
+  // Knock Mode is always the rep's own routes, including for a Team Lead.
   const routeScope = useMemo(
-    () => buildRepRouteScope(user, teamMemberMatches),
+    () => buildRepRouteScope(user, teamMemberMatches, { teamWorkspace: false }),
     [teamMemberMatches, user],
   );
   const teamMember = routeScope.primaryTeamMember;

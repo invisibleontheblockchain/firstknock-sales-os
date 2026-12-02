@@ -152,6 +152,11 @@ export default function TeamMemberCard({ member, routes, metrics, allRoutes, onA
                                 <Badge variant="outline" className="bg-white/5 border-white/10 text-[8px] md:text-[10px] font-medium text-gray-400 h-4 md:h-5 px-1 md:px-2">
                                     {member.role?.toUpperCase()}
                                 </Badge>
+                                {member.team_lead === true && (
+                                    <Badge variant="outline" className="bg-yellow-500/10 border-yellow-500/30 text-[8px] md:text-[10px] font-bold text-yellow-400 h-4 md:h-5 px-1 md:px-2">
+                                        TEAM LEAD
+                                    </Badge>
+                                )}
                                 <div className="flex items-center gap-0.5 md:gap-1 bg-yellow-500/10 border border-yellow-500/20 rounded-full px-1.5 md:px-2 h-4 md:h-5">
                                     <TrendingUp className="w-2.5 h-2.5 md:w-3 md:h-3 text-yellow-500" />
                                     <span className="text-[8px] md:text-[10px] font-bold text-yellow-500">{metricsLoading ? '…' : metricsFailed ? '—' : `${conversionRate}%`}</span>

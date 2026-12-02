@@ -30,6 +30,7 @@ import { applyRouteFilters, formatStageCounts } from '../components/logic/routeF
 import { loadPrecisionGenerationJob, limitPrecisionCandidates, precisionAreaForJob, precisionReferenceDateForJob, savePrecisionRoutes, getCompletedPrecisionRoutes } from '@/lib/precisionDelivery';
 import { markRoadCompleted, needsRoadCompletionBeforeSave } from '@/lib/generatedRouteRoadCompletion';
 import { getManagerIdForAccount } from '@/lib/roles';
+import { isTeamLeadUser } from '@/lib/teamLeadMode';
 import { normalizeOwnershipRangeDays as normalizeStrictOwnershipRangeDays } from '../components/logic/soldDateRange';
 import RouteGenerationOverlay from '../components/routes/RouteGenerationOverlay';
 import RouteAssignmentDialog from '@/components/routes/RouteAssignmentDialog';
@@ -38,6 +39,7 @@ const RouteChecklist = React.lazy(() => import('../components/routes/RouteCheckl
 import RouteCommandPanel from '../components/routes/RouteCommandPanel';
 // MarketSetupPrompt removed — onboarding handled by MarketOnboarding + TerritoryPrompt
 import TerritoryPrompt from '../components/map/TerritoryPrompt';
+import TeamLeadDrawControls from '../components/map/TeamLeadDrawControls';
 import { darkRoom } from '@/components/logic/neonClient';
 const CommandCenterDashboard = React.lazy(() => import('../components/dashboard/CommandCenterDashboard'));
 const MapSettingsPanel = React.lazy(() => import('../components/map/MapSettingsPanel'));
@@ -344,6 +346,10 @@ export default function Home() {
     const showChecklistRef = useRef(false);
     const mapRefreshPendingRef = useRef(false);
     const { data: user } = useQuery({ queryKey: ['user'], queryFn: () => base44.auth.me(), staleTime: 1000 * 60 * 5 });
+    // A Team Lead works in their manager's workspace: the team lists, routes
+    // and assignment pickers are the manager's team. Precision pulls are hidden.
+    const teamLead = isTeamLeadUser(user);
+    const teamWorkspaceId = teamLead ? (getManagerIdForAccount(user) || user?.id) : user?.id;
     const { data: activeRouteAnchor } = useQuery({
         queryKey: ['routeAnchor', activeRoute?.id, user?.id],
         queryFn: async () => (await base44.functions.invoke('manageRepAnchors', { action: 'get_route', route_id: activeRoute.id })).data,
@@ -523,23 +529,23 @@ export default function Home() {
     // Update Rep Color logic...
     // Fetch Team Members for Analysis & Coloring (Filtered by Manager)
     const { data: teamMembers = [], isLoading: teamMembersLoading } = useQuery({
-        queryKey: ['teamMembers', user?.id],
+        queryKey: ['teamMembers', user?.id, teamWorkspaceId],
         staleTime: 1000 * 60 * 5,
         queryFn: () => {
             if (!user?.id) return [];
-            return base44.entities.TeamMember.filter({ manager_id: user.id }, '-created_date', 250)
+            return base44.entities.TeamMember.filter({ manager_id: teamWorkspaceId }, '-created_date', 250)
                 .then(res => Array.isArray(res) ? res : (res?.items || []));
         },
         enabled: !!user?.id
     });
 
     const { data: canvasTeamMembers = [], isLoading: canvasTeamMembersLoading, refetch: refetchCanvasTeamMembers } = useQuery({
-        queryKey: ['canvasTeamMembers', user?.id],
+        queryKey: ['canvasTeamMembers', user?.id, teamWorkspaceId],
         staleTime: 1000 * 60 * 5,
         queryFn: () => {
             if (!user?.id) return [];
             return fetchAllCanvasTeamMembers((limit, skip) => (
-                base44.entities.TeamMember.filter({ manager_id: user.id }, '-created_date', limit, skip)
+                base44.entities.TeamMember.filter({ manager_id: teamWorkspaceId }, '-created_date', limit, skip)
             ));
         },
         enabled: !!user?.id && routeMode === 'canvas'
@@ -2750,7 +2756,23 @@ export default function Home() {
             />
 
             {/* Territory Prompt - Drawing Controls + Initial Prompt */}
-            <TerritoryPrompt
+            {/* Team Leads route houses already pulled; Precision pulls stay with the manager.
+                They still need to draw, confirm and clear an area, so they get those controls alone. */}
+            {teamLead && <TeamLeadDrawControls
+                mode={mode}
+                routeMode={routeMode}
+                activeRoute={filteredActiveRoute}
+                routesGenerating={routesGenerating}
+                drawingMode={drawingMode}
+                setDrawingMode={setDrawingMode}
+                drawnPolygon={activeDrawnPolygon}
+                setDrawnPolygon={setActiveDrawnPolygon}
+                draftPolygon={activeDraftPolygon}
+                setDraftPolygon={setActiveDraftPolygon}
+                setShowCompare={setShowCompare}
+                setShowRoutePanel={setShowRoutePanel}
+            />}
+            {!teamLead && <TerritoryPrompt
                 mode={mode}
                 routeMode={routeMode}
                 setMode={setMode}
@@ -2886,7 +2908,7 @@ export default function Home() {
                         return false;
                     }
                 }}
-            />
+            />}
 
             {/* MarketSetupPrompt removed — onboarding now handled by MarketOnboarding + TerritoryPrompt */}
 

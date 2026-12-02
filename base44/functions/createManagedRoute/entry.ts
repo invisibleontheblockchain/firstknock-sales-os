@@ -4,6 +4,7 @@ import { loadAuthoritativeUser } from '../../shared/accountIdentity.js';
 import { isPrecisionJob, precisionJobBelongsToSubject } from '../../shared/precisionOrderSafety.js';
 import { isValidRoutePoint } from '../../shared/routeBounds.js';
 import { isRepAccount, tenantManagerId } from '../../shared/accountTenancy.js';
+import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 const rows = value => Array.isArray(value) ? value : value?.items || [];
 const normalized = value => String(value || '').trim().toLowerCase();
@@ -38,7 +39,11 @@ Deno.serve(async req => {
         if (typeof route.name !== 'string' || !route.name.trim()) throw new HttpError(400, 'A route name is required.');
         if (route.route_mode && !['precision', 'canvas'].includes(route.route_mode)) throw new HttpError(400, 'Invalid route mode.');
         const service = base44.asServiceRole.entities;
-        if (rep) {
+        // A verified Team Lead builds routes for the whole team, so the rep
+        // rule (only routes assigned to yourself) does not apply to them.
+        const teamLead = rep ? await resolveTeamLeadAccess(base44.asServiceRole, user) : null;
+        if (teamLead && teamLead.managerId !== managerId) throw new HttpError(403, "Save the route in your manager's workspace.");
+        if (rep && !teamLead) {
             const membership = rows(await service.TeamMember.filter({ manager_id: managerId, user_id: user.id }, '-created_date', 100))
                 .find(member => member.manager_id === managerId && member.user_id === user.id && normalized(member.status) !== 'inactive'
                     && normalized(member.email) === normalized(user.email));
@@ -46,13 +51,17 @@ Deno.serve(async req => {
                 throw new HttpError(403, 'Save a route assigned to your own active team membership.');
             }
         }
-        const assignedTo = rep ? user.id : route.assigned_to === null ? null : route.assigned_to || user.id;
+        const assignedTo = rep && !teamLead ? user.id : route.assigned_to === null ? null : route.assigned_to || user.id;
         let assigneeName = assignedTo ? user.full_name || 'Me' : null;
-        if (assignedTo && assignedTo !== user.id) {
+        if (teamLead && assignedTo === managerId) {
+            // A Team Lead can hand a new route to the manager, as they can for an
+            // existing one. The manager has no roster row to look up.
+            assigneeName = teamLead.manager?.full_name || 'Manager';
+        } else if (assignedTo && assignedTo !== user.id) {
             let member = await service.TeamMember.get(assignedTo).catch(() => null);
-            if (!member) member = rows(await service.TeamMember.filter({ manager_id: user.id, user_id: assignedTo }, '-created_date', 100))
-                .find(candidate => candidate.manager_id === user.id && candidate.user_id === assignedTo && normalized(candidate.status) !== 'inactive');
-            if (!member || member.manager_id !== user.id || normalized(member.status) === 'inactive') {
+            if (!member) member = rows(await service.TeamMember.filter({ manager_id: managerId, user_id: assignedTo }, '-created_date', 100))
+                .find(candidate => candidate.manager_id === managerId && candidate.user_id === assignedTo && normalized(candidate.status) !== 'inactive');
+            if (!member || member.manager_id !== managerId || normalized(member.status) === 'inactive') {
                 throw new HttpError(403, 'Choose an active member of your team.');
             }
             assigneeName = member.name || 'Team member';
@@ -60,6 +69,8 @@ Deno.serve(async req => {
         const metadata = route.metadata && typeof route.metadata === 'object' && !Array.isArray(route.metadata) ? { ...route.metadata } : {};
         delete metadata.anchor;
         delete metadata.save_request_id;
+        delete metadata.team_lead_creator_id;
+        if (teamLead) metadata.team_lead_creator_id = user.id;
         if (requestId !== undefined) {
             if (typeof requestId !== 'string' || !/^route-[a-f0-9]{64}$/.test(requestId)) throw new HttpError(400, 'Invalid save request identifier.');
             const databaseUrl = Deno.env.get('DATABASE_URL');
@@ -90,7 +101,8 @@ Deno.serve(async req => {
         const jobId = metadata.precision_area?.job_id;
         if (jobId) {
             const job = await service.FetchJob.get(String(jobId)).catch(() => null);
-            if (!isPrecisionJob(job) || !precisionJobBelongsToSubject(job, user)) throw new HttpError(403, 'This import does not belong to your account.');
+            // A Team Lead may route houses from their manager's imports.
+            if (!isPrecisionJob(job) || !(precisionJobBelongsToSubject(job, user) || (teamLead && precisionJobBelongsToSubject(job, teamLead.manager)))) throw new HttpError(403, 'This import does not belong to your account.');
             if (job.status !== 'completed') throw new HttpError(409, 'The property import must complete before saving its route.');
             metadata.precision_area = { ...metadata.precision_area, polygon: job.polygon, last_pull_date: job.completed_at };
             // Recovery after a lost response or reload must not duplicate the same
