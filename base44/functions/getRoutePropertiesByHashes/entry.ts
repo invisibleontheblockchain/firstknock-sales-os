@@ -301,10 +301,17 @@ function verifiedImportManagerId(user, route) {
         ? managerId : null;
 }
 
+// Team records the server creates and tags with the verified workspace: CSV and
+// Redfin imports, and leads a rep adds by address (createLeadFromAddress, source
+// "manual"). addStopToRoute puts those leads on routes, so they must load here
+// for the rep, the manager and the rest of the team, or the route reports
+// "could not load all homes". Keep addStopToRoute's list in step with this one.
+const WORKSPACE_SERVICE_SOURCES = ['csv_import', 'redfin_csv', 'manual'];
+
 function isWorkspaceServiceImport(property, managerId) {
     return !!managerId && property?.manager_id === managerId
         && /^service\+[^@\s]+@no-reply\.base44\.com$/i.test(String(property?.created_by || ''))
-        && ['csv_import', 'redfin_csv'].includes(property?.data_source);
+        && WORKSPACE_SERVICE_SOURCES.includes(property?.data_source);
 }
 
 async function filterMasterProperties(entity, field, hashes, managerId = null) {

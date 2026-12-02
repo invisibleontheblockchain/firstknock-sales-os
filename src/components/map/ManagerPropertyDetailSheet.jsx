@@ -11,6 +11,8 @@ import { buildFullAddress, openInMaps } from '@/components/logic/navigation';
 import { parseOptionalSaleAmount } from '@/components/analytics/salesManagement';
 import PropertyNoteSection from './PropertyNoteSection';
 import RemoveRouteStopButton from '@/components/routes/RemoveRouteStopButton';
+import AddRouteStopButton from '@/components/routes/AddRouteStopButton';
+import { routeCanTakeProperty } from '@/lib/routeStopAddition';
 import { outcomeBorder, outcomeColor, outcomeLabel, outcomeTint, withoutHouseNotes } from '@/components/logic/outcomeStatus';
 import { APPROXIMATE_ACCESS_COLOR, approximateAccessStops } from '@/lib/approximateAccess';
 
@@ -63,6 +65,10 @@ export default function ManagerPropertyDetailSheet({
     onNoteSaved,
     route,
     onRouteUpdated,
+    // Offered only when this account may add houses to the open route.
+    canAddToRoute = false,
+    routeIsMine = true,
+    onRouteStopAdded,
     toast
 }) {
     const approximateAccess = React.useMemo(() => (selectedProperty?.address_hash
@@ -206,6 +212,10 @@ export default function ManagerPropertyDetailSheet({
                                 <span className="text-[10px] font-bold text-gray-400">
                                     Eligible {format(new Date(selectedProperty.next_eligible_date), 'MMM d')}
                                 </span>
+                            )}
+                            {/* In the header, not the scrolling details: on a phone that area is only a sliver. */}
+                            {canAddToRoute && routeCanTakeProperty(route, selectedProperty) && (
+                                <AddRouteStopButton compact route={route} property={selectedProperty} mine={routeIsMine} onAdded={onRouteStopAdded} />
                             )}
                         </div>
                     </div>

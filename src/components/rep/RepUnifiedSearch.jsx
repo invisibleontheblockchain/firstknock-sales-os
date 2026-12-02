@@ -11,7 +11,7 @@ import { GLOBAL_SEARCH_EVENT, takePendingSelection } from '@/components/search/g
  * selections. Customers and addresses behave the same as on the manager map,
  * and a stop that belongs to the current route also opens the route map.
  */
-export default function RepUnifiedSearch({ routeProperties = [], onOpenProperty, onLocateOnRoute }) {
+export default function RepUnifiedSearch({ routeProperties = [], onOpenProperty, onLocateOnRoute, routeForNewLeads = null, onAddToRoute }) {
   const [leadDraft, setLeadDraft] = useState(null);
 
   const handleSelect = useCallback((result) => {
@@ -61,9 +61,15 @@ export default function RepUnifiedSearch({ routeProperties = [], onOpenProperty,
     <AddLeadFromAddressDialog
       addressResult={leadDraft}
       onCancel={() => setLeadDraft(null)}
-      onCreated={(property, { duplicate }) => {
+      routeOption={routeForNewLeads && onAddToRoute ? routeForNewLeads : null}
+      onCreated={(property, { duplicate, addToRoute }) => {
         setLeadDraft(null);
         onOpenProperty?.(property);
+        if (addToRoute) {
+          // RepHome reports the outcome (added, already there, or why not).
+          onAddToRoute?.(property);
+          return;
+        }
         toast.success(duplicate
           ? 'This address already existed in FirstKnock — opening the existing record.'
           : 'Lead added. Your manager can route it from the map.');

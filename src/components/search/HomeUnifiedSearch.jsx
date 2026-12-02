@@ -21,6 +21,10 @@ export default function HomeUnifiedSearch({
   onOpenProperty,
   onRefreshProperties,
   workingAreaCenteredRef,
+  // The open route a new lead can go straight onto, when this account may add
+  // houses to it (the rep it is assigned to, or its manager).
+  routeForNewLeads = null,
+  onAddToRoute,
 }) {
   const [leadDraft, setLeadDraft] = useState(null);
   const markerRef = useRef(null);
@@ -103,11 +107,17 @@ export default function HomeUnifiedSearch({
         <AddLeadFromAddressDialog
           addressResult={leadDraft}
           onCancel={() => setLeadDraft(null)}
-          onCreated={async (property, { duplicate }) => {
+          routeOption={routeForNewLeads && onAddToRoute ? routeForNewLeads : null}
+          onCreated={async (property, { duplicate, addToRoute }) => {
             setLeadDraft(null);
             clearSearchedAddress();
             await onRefreshProperties?.();
             onOpenProperty?.(property);
+            if (addToRoute) {
+              // The page reports the outcome (added, already there, or why not).
+              onAddToRoute?.(property);
+              return;
+            }
             toast.success(duplicate
               ? 'This address already existed in FirstKnock — opening the existing record.'
               : 'Lead added to your territory.');
