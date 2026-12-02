@@ -14,9 +14,10 @@ export function useTeamLeaderboard(user, period = 'today') {
             return response.data.rows;
         },
         enabled: !!managerId && (isManagerAccount(user) || isRepAccount(user)),
-        staleTime: 30000,
-        refetchOnMount: 'always',
-        refetchInterval: 60000,
+        // A result under a minute old is reused when the Team tab or dashboard
+        // mounts again; the minute poll keeps it current.
+        staleTime: 60_000,
+        refetchInterval: 60_000,
     });
 }
 
