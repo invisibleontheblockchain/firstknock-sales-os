@@ -184,7 +184,9 @@ export default function AdminTeam() {
             if (!response.data?.success || response.data.manager_id !== managerId) throw new Error('Unable to verify company activity.');
             return response.data;
         },
-        enabled: !!managerId && !!user?.id && !!teamRoster,
+        // getTeamMetrics resolves the roster itself, so it does not wait for
+        // getTeamRoster to finish first.
+        enabled: !!managerId && !!user?.id,
         refetchOnWindowFocus: true,
     });
     useEffect(() => { setSelectedRep(null); }, [activeTeamCode]);

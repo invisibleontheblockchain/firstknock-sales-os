@@ -346,11 +346,11 @@ var identifier3 = (value) => String(value || "").trim();
 var normalized6 = (value) => identifier3(value).toLowerCase();
 var asArray = (value) => Array.isArray(value) ? value : value?.items;
 var unavailable = (message) => Object.assign(new Error(message), { status: 503 });
-async function loadPages(entity, query, { pageSize = 5e3, maxPages = 100 } = {}) {
+async function loadPages(entity, query, { pageSize = 5e3, maxPages = 100, fields = void 0 } = {}) {
   const rows = /* @__PURE__ */ new Map();
   const signatures = /* @__PURE__ */ new Set();
   for (let page = 0; page < maxPages; page += 1) {
-    const result = asArray(await entity.filter(query, "-created_date", pageSize, page * pageSize));
+    const result = asArray(await entity.filter(query, "-created_date", pageSize, page * pageSize, fields));
     if (!Array.isArray(result)) throw unavailable("Team activity could not be verified. Please retry.");
     for (const row of result) if (row?.id) rows.set(String(row.id), row);
     if (result.length < pageSize) return [...rows.values()];
@@ -360,6 +360,30 @@ async function loadPages(entity, query, { pageSize = 5e3, maxPages = 100 } = {})
   }
   throw unavailable("There is too much activity to summarize. Choose a shorter period.");
 }
+// Only what team activity reads. Full SavedRoute rows carry each route's saved
+// road path (~120 KB a route), and full log rows carry addresses, notes and
+// photo links; reading them whole made this ~270 MB for a 15-rep company.
+var ROUTE_SCOPE_FIELDS = ["id", "manager_id", "created_by"];
+var TEAM_ACTIVITY_LOG_FIELDS = [
+  "id",
+  "created_date",
+  "updated_date",
+  "created_by",
+  "created_by_id",
+  "manager_id",
+  "logged_by_user_id",
+  "rep_id",
+  "actor_user_id",
+  "route_id",
+  "idempotency_key",
+  "parsed_status",
+  "sale_amount",
+  "counts_as_knock",
+  "source",
+  "raw_input_text"
+];
+var LOG_TENANT_FIELDS = ["id", "manager_id"];
+var LOG_ID_BATCH = 100;
 async function mapWithConcurrency(values, fn, concurrency = 6) {
   let next = 0;
   const results = [];
@@ -412,7 +436,7 @@ async function loadTeamActivityContext(base44, { period = "all", now = /* @__PUR
   } : {};
   const routeFilters = [{ manager_id: managerId }];
   if (manager.email) routeFilters.push({ created_by: manager.email });
-  const routeGroups = await mapWithConcurrency(routeFilters, (filter) => loadPages(service.SavedRoute, filter, { pageSize: 500 }));
+  const routeGroups = await mapWithConcurrency(routeFilters, (filter) => loadPages(service.SavedRoute, filter, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS }));
   const ownedRouteIds = /* @__PURE__ */ new Set();
   for (const group of routeGroups) for (const route of group) {
     const tenant = identifier3(route.manager_id);
@@ -436,9 +460,35 @@ async function loadTeamActivityContext(base44, { period = "all", now = /* @__PUR
     const items = [...values];
     for (let offset = 0; offset < items.length; offset += 100) filters.push({ [field]: { $in: items.slice(offset, offset + 100) } });
   }
-  const groups = await mapWithConcurrency(filters, (filter) => loadPages(service.InteractionLog, { ...filter, ...dateQuery }));
+  // The tenant read returns nearly every log. The identity and route reads only
+  // exist for older logs with no manager_id, and they matched the same rows
+  // again (each log was read ~5 times). They now read only id + tenant, and any
+  // in-scope log the tenant read missed is then read once by id.
+  const [tenantRows, ...fallbackGroups] = await mapWithConcurrency(filters.map((filter, index) => ({ filter, index })), ({ filter, index }) => loadPages(
+    service.InteractionLog,
+    { ...filter, ...dateQuery },
+    { fields: index === 0 ? TEAM_ACTIVITY_LOG_FIELDS : LOG_TENANT_FIELDS }
+  ));
   const unique = /* @__PURE__ */ new Map();
-  for (const group of groups) for (const log of group) {
+  for (const log of tenantRows) {
+    const tenant = identifier3(log.manager_id);
+    if (!tenant || tenant === managerId) unique.set(identifier3(log.id), log);
+  }
+  const missingIds = /* @__PURE__ */ new Set();
+  for (const group of fallbackGroups) for (const row of group) {
+    const id = identifier3(row.id);
+    const tenant = identifier3(row.manager_id);
+    if (id && !unique.has(id) && (!tenant || tenant === managerId)) missingIds.add(id);
+  }
+  const idBatches = [];
+  const ids = [...missingIds];
+  for (let offset = 0; offset < ids.length; offset += LOG_ID_BATCH) idBatches.push(ids.slice(offset, offset + LOG_ID_BATCH));
+  const missingGroups = await mapWithConcurrency(idBatches, (batch) => loadPages(
+    service.InteractionLog,
+    { id: { $in: batch } },
+    { fields: TEAM_ACTIVITY_LOG_FIELDS }
+  ));
+  for (const group of missingGroups) for (const log of group) {
     const tenant = identifier3(log.manager_id);
     if (!tenant || tenant === managerId) unique.set(identifier3(log.id), log);
   }
