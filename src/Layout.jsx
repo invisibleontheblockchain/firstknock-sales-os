@@ -19,6 +19,7 @@ import { claimDeviceAreaStorage, clearDeviceAreaStorage, deviceAreaAccountId } f
 import localforage from 'localforage';
 import { clearRouteMapPinCache } from '@/lib/routeMapPinCache';
 import { preloadPage } from '@/lib/pagePreload';
+import { teamRosterQueryOptions } from '@/lib/teamRosterQuery';
 import RepLocationSharing from '@/components/team/RepLocationSharing';
 import { AutoDrivingStatus } from '@/components/team/AutoDrivingTracking';
 import GlobalSearchLauncher from '@/components/search/GlobalSearchLauncher';
@@ -155,6 +156,13 @@ function LayoutInner({ children }) {
     try {await base44.auth.logout(window.location.origin);} catch {window.location.reload();}
     queryClient.clear();
   }, [confirmCanvasNavigation, queryClient]);
+
+  const warmTeamRoster = React.useCallback(() => {
+    const options = teamRosterQueryOptions(user, {
+      invoke: (...args) => base44.functions.invoke(...args),
+    });
+    if (options.enabled) queryClient.prefetchQuery(options);
+  }, [queryClient, user]);
 
   React.useEffect(() => {
     if (typeof window !== 'undefined' && window.location.pathname === '/login') {
@@ -443,7 +451,7 @@ function LayoutInner({ children }) {
                         <NavItem icon={Navigation} label="Run Route" to={`${createPageUrl('Home')}?runRoute=1`} active={isRunRouteView} accent={accent} />
                         <NavItem icon={TrendingUp} label="Analytics" to={createPageUrl('List')} active={isPageActive('List')} accent={accent} />
                         <NavItem icon={Calendar} label="Appts" to={createPageUrl('Appointments')} active={isPageActive('Appointments')} accent={accent} />
-                        <NavItem icon={Users} label="Team" to={createPageUrl('AdminTeam')} active={isPageActive('AdminTeam')} accent={accent} />
+                        <NavItem icon={Users} label="Team" to={createPageUrl('AdminTeam')} active={isPageActive('AdminTeam')} accent={accent} onWarm={warmTeamRoster} />
                     </div> :
 
         <div className="flex justify-around items-center h-16 max-w-full mx-auto">
@@ -451,7 +459,7 @@ function LayoutInner({ children }) {
                         <NavItem icon={Navigation} label="Run Route" to={`${createPageUrl('Home')}?runRoute=1`} active={isRunRouteView} accent={accent} />
                         <NavItem icon={TrendingUp} label="Analytics" to={createPageUrl('List')} active={isPageActive('List')} accent={accent} />
                         <NavItem icon={Calendar} label="Appts" to={createPageUrl('Appointments')} active={isPageActive('Appointments')} accent={accent} />
-                        <NavItem icon={Users} label="Team" to={createPageUrl('AdminTeam')} active={isPageActive('AdminTeam')} accent={accent} />
+                        <NavItem icon={Users} label="Team" to={createPageUrl('AdminTeam')} active={isPageActive('AdminTeam')} accent={accent} onWarm={warmTeamRoster} />
                     </div>
         }
             </nav>
@@ -460,9 +468,12 @@ function LayoutInner({ children }) {
 
 }
 
-function NavItem({ icon: Icon, label, to, active }) {
+function NavItem({ icon: Icon, label, to, active, onWarm }) {
   const warmTarget = () => {
-    if (label === 'Team') preloadPage('AdminTeam');
+    if (label === 'Team') {
+      preloadPage('AdminTeam');
+      onWarm?.();
+    }
     if (label === 'Map' || label === 'Run Route') preloadPage('Home');
   };
   return (
