@@ -22,6 +22,24 @@ export function createLabelCanvas(L) {
     if (!classes.has(L)) {
         // Redraws at the live zoom mid-pinch, so dots and numbers keep their size.
         const Renderer = liveZoomCanvasClass(L).extend({
+            _updateCircle(layer) {
+                if (!this._drawing || !(layer._radius > 0) || layer._empty()) return;
+                const p = layer._point;
+                const ctx = this._ctx;
+                // Keep sub-pixel radii instead of Leaflet's Math.round so dots
+                // scale smoothly in and out across zoom levels without snapping.
+                const r = Math.max(layer._radius, 0.75);
+                const ry = layer._radiusY ? Math.max(layer._radiusY, 0.75) : r;
+                const s = ry / r;
+                if (s !== 1) {
+                    ctx.save();
+                    ctx.scale(1, s);
+                }
+                ctx.beginPath();
+                ctx.arc(p.x, p.y / s, r, 0, Math.PI * 2, false);
+                if (s !== 1) ctx.restore();
+                this._fillStroke(ctx, layer);
+            },
             measureLabel(text, font) {
                 this._ctx.save();
                 this._ctx.font = font;
@@ -59,6 +77,21 @@ export function createLabelCanvas(L) {
             },
         });
         const Marker = L.CircleMarker.extend({
+            _project() {
+                if (typeof this.options.zoomStyle === 'function' && this._map?.getZoom) {
+                    const next = this.options.zoomStyle(this._map.getZoom());
+                    if (next) {
+                        if (Number.isFinite(next.radius)) {
+                            this.options.radius = this._radius = next.radius;
+                        }
+                        if (Number.isFinite(next.weight)) {
+                            this.options.weight = next.weight;
+                            this.options.stroke = next.weight > 0;
+                        }
+                    }
+                }
+                L.CircleMarker.prototype._project.call(this);
+            },
             _containsPoint(point) {
                 return isWithinTapTarget(this, point);
             },

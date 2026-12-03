@@ -147,6 +147,10 @@ export function MapController({ fitBounds, onZoomChange, onMoveEnd }) {
     // Track zoom & move
     useEffect(() => {
         if (!map) return;
+
+        if (typeof onZoomChange === 'function' && typeof map.getZoom === 'function') {
+            try { onZoomChange(Math.floor(map.getZoom())); } catch (e) { /* Map destroyed */ }
+        }
         
         let zoomTimeout;
         let moveTimeout;
