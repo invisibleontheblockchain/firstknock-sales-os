@@ -42,9 +42,10 @@ export function savedRoutePinZoomStyle({ pinSize, zoomLevel, style = {}, isSold 
 
     let weight;
     if (hasDecision) {
-        weight = Math.max(0.75, Number((2 * scale).toFixed(2)));
+        const baseDecisionRim = isSold ? 1.35 : 1.1;
+        weight = Math.max(isSold ? 0.95 : 0.8, Number((baseDecisionRim * scale).toFixed(2)));
     } else if (style.fillStyle === 'outline') {
-        weight = Math.max(0.75, Number((2 * scale).toFixed(2)));
+        weight = Math.max(0.85, Number((2 * scale).toFixed(2)));
     } else {
         // Keep a crisp dark hairline rim even when the pin theme defaults to
         // pinBorderWidth: 0 so dense route dots read as individual dots rather
@@ -52,8 +53,8 @@ export function savedRoutePinZoomStyle({ pinSize, zoomLevel, style = {}, isSold 
         const configured = style.pinBorderWidth !== undefined && style.pinBorderWidth !== null
             ? Number(style.pinBorderWidth)
             : 1;
-        const baseRim = configured > 0 ? configured : 0.85;
-        weight = Math.max(0.65, Number((baseRim * scale).toFixed(2)));
+        const baseRim = configured > 0 ? configured : 0.95;
+        weight = Math.max(0.75, Number((baseRim * scale).toFixed(2)));
     }
 
     return { radius, weight, stroke: weight > 0 };
@@ -76,9 +77,11 @@ export function savedRouteBadgeStyle(zoomLevel, style = {}) {
     return { showCircle: true, showLabel: true, radius };
 }
 
+const ROUTE_LINE_BOLD_SCALE = 1.07;
+
 export function savedRouteLineZoomStyle(zoomLevel, style = {}) {
-    const baseWeight = style.lineWidth || 3;
-    const baseOpacity = style.lineOpacity || 0.7;
+    const baseWeight = Number(((style.lineWidth || 3) * ROUTE_LINE_BOLD_SCALE).toFixed(2));
+    const baseOpacity = Math.min(1, Number(((style.lineOpacity || 0.7) * ROUTE_LINE_BOLD_SCALE).toFixed(2)));
     if (zoomLevel === null || zoomLevel === undefined || zoomLevel === '' || !Number.isFinite(Number(zoomLevel))) {
         return { visible: true, weight: baseWeight, opacity: baseOpacity, stroke: true };
     }
@@ -87,11 +90,11 @@ export function savedRouteLineZoomStyle(zoomLevel, style = {}) {
         return { visible: false, weight: 0, opacity: 0, stroke: false };
     }
     if (z < 12) {
-        const factor = 0.55 + ((z - ROUTE_LINE_MIN_ZOOM) / 2) * 0.45;
+        const factor = 0.65 + ((z - ROUTE_LINE_MIN_ZOOM) / 2) * 0.35;
         return {
             visible: true,
-            weight: Math.max(1, Number((baseWeight * factor).toFixed(2))),
-            opacity: Number((baseOpacity * factor).toFixed(2)),
+            weight: Math.max(1.2, Number((baseWeight * factor).toFixed(2))),
+            opacity: Math.min(1, Number((baseOpacity * factor).toFixed(2))),
             stroke: true,
         };
     }
@@ -329,7 +332,7 @@ export function buildSavedRouteGroup({
                 radius: pinZoom.radius,
                 fillColor: decisionColor || color,
                 fillOpacity: hasDecision ? 1 : (style.pinOpacity || 1),
-                color: hasDecision ? (decisionColor === '#FFFFFF' ? '#111827' : '#FFFFFF') : (style.fillStyle === 'outline' ? color : (style.pinBorderColor || '#09090b')),
+                color: !hasDecision && style.fillStyle === 'outline' ? color : (style.pinBorderColor || '#09090b'),
                 weight: pinZoom.weight,
                 stroke: pinZoom.stroke,
                 declutterGroup: style.decisionFilterActive ? null : (hasDecision ? 'decision' : 'route'),
