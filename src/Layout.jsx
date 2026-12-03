@@ -16,6 +16,9 @@ import { TEAM_LEAD_DENIED_EVENT, isTeamLeadUser, setTeamLeadRouteMode } from '@/
 import { toast } from 'sonner';
 import { clearFieldRoutesInspectionQueue } from '@/components/fieldroutes/fieldRoutesInspectionQueue';
 import { claimDeviceAreaStorage, clearDeviceAreaStorage, deviceAreaAccountId } from '@/lib/deviceAreaStorage';
+import localforage from 'localforage';
+import { clearRouteMapPinCache } from '@/lib/routeMapPinCache';
+import { preloadPage } from '@/lib/pagePreload';
 import RepLocationSharing from '@/components/team/RepLocationSharing';
 import { AutoDrivingStatus } from '@/components/team/AutoDrivingTracking';
 import GlobalSearchLauncher from '@/components/search/GlobalSearchLauncher';
@@ -148,6 +151,7 @@ function LayoutInner({ children }) {
     await clearFieldRoutesInspectionQueue().catch(() => {});
     // Precision areas drawn or pulled on this device are this account's.
     try {clearDeviceAreaStorage(window.localStorage);} catch {}
+    await clearRouteMapPinCache(localforage).catch(() => {});
     try {await base44.auth.logout(window.location.origin);} catch {window.location.reload();}
     queryClient.clear();
   }, [confirmCanvasNavigation, queryClient]);
@@ -245,7 +249,11 @@ function LayoutInner({ children }) {
   const deviceAreaAccount = deviceAreaAccountId(user);
   if (deviceAreaAccountRef.current !== deviceAreaAccount) {
     deviceAreaAccountRef.current = deviceAreaAccount;
-    try {claimDeviceAreaStorage(window.localStorage, user);} catch {}
+    try {
+      if (claimDeviceAreaStorage(window.localStorage, user)) {
+        clearRouteMapPinCache(localforage).catch(() => {});
+      }
+    } catch {}
   }
 
   const currentPath = window.location.pathname;
@@ -453,9 +461,16 @@ function LayoutInner({ children }) {
 }
 
 function NavItem({ icon: Icon, label, to, active }) {
+  const warmTarget = () => {
+    if (label === 'Team') preloadPage('AdminTeam');
+    if (label === 'Map' || label === 'Run Route') preloadPage('Home');
+  };
   return (
     <Link
       to={to}
+      onMouseEnter={warmTarget}
+      onFocus={warmTarget}
+      onTouchStart={warmTarget}
       onClick={() => {
         if (label === 'Map') window.dispatchEvent(new CustomEvent('fk-map-tab-open'));
         if (label === 'Run Route') window.dispatchEvent(new CustomEvent('fk-run-route-open'));

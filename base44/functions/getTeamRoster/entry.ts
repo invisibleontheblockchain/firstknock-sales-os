@@ -86,24 +86,37 @@ async function resolveOutcomeBillingContext(base44, authenticatedUser) {
     return personalContext;
   }
   if (!managerId && !teamAccount && (actor.is_owner === true || normalized2(actor.role) === "admin")) return personalContext;
-  const memberships = await loadAllTeamRows(base44.asServiceRole.entities.TeamMember, {
-    user_id: actor.id,
-    ...managerId ? { manager_id: managerId } : {}
-  }, { sort: "-updated_date" });
+  // For a non-owner manager without team_manager_id, prefetch their own team's
+  // roster alongside the membership check so verified managers avoid an extra
+  // serial DB round trip. The speculative rows are only ever returned after
+  // personalContext is verified.
+  const mayBePersonalManager = !managerId && !teamAccount;
+  const [memberships, prefetchedOwnRoster] = await Promise.all([
+    loadAllTeamRows(base44.asServiceRole.entities.TeamMember, {
+      user_id: actor.id,
+      ...managerId ? { manager_id: managerId } : {}
+    }, { sort: "-updated_date" }),
+    mayBePersonalManager
+      ? loadAllTeamRows(base44.asServiceRole.entities.TeamMember, { manager_id: actor.id }, { pageSize: 500 })
+      : Promise.resolve(null)
+  ]);
   const verified = memberships.filter(
     (member) => String(member?.user_id || "") === String(actor.id) && !!member?.manager_id && (!managerId || String(member.manager_id) === managerId) && normalized2(member?.email) === normalized2(actor.email) && String(member.manager_id) !== String(actor.id) && isActiveTeamRep(member)
   );
   if (!managerId) {
     const managerIds = [...new Set(verified.map((member) => String(member.manager_id)))];
-    if (!managerIds.length && !teamAccount) return personalContext;
+    if (!managerIds.length && !teamAccount) return { ...personalContext, prefetchedMembers: prefetchedOwnRoster };
     if (managerIds.length !== 1) throw membershipRequired();
     managerId = managerIds[0];
   }
   const teamMember = selectCanonicalTeamMember(verified, actor, { managerId, memberId });
   if (!teamMember) throw membershipRequired();
-  const billingUser = await base44.asServiceRole.entities.User.get(managerId).catch(() => null);
+  const [billingUser, prefetchedTeamRoster] = await Promise.all([
+    base44.asServiceRole.entities.User.get(managerId).catch(() => null),
+    loadAllTeamRows(base44.asServiceRole.entities.TeamMember, { manager_id: managerId }, { pageSize: 500 })
+  ]);
   if (!billingUser || !isCompanyManager(billingUser)) throw membershipRequired();
-  return { actor, billingUser, managerId, teamMember };
+  return { actor, billingUser, managerId, teamMember, prefetchedMembers: prefetchedTeamRoster };
 }
 
 // base44/functions/getTeamRoster/entry.ts
@@ -153,7 +166,9 @@ Deno.serve(async (req) => {
     if (!manager || manager.id !== managerId || !isManager(manager)) {
       throw new HttpError(403, "Your team manager could not be verified.");
     }
-    const members = await loadMembers(service, managerId);
+    const members = Array.isArray(context.prefetchedMembers)
+      ? context.prefetchedMembers.filter((member) => member.manager_id === managerId)
+      : await loadMembers(service, managerId);
     const managerProfile = {
       id: manager.id,
       user_id: manager.id,

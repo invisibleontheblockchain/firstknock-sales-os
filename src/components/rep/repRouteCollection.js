@@ -1,7 +1,7 @@
 import { isManagerAccount } from '../../lib/roles.js';
 import { isTeamLeadUser } from '../../lib/teamLeadMode.js';
 
-const DEFAULT_ROUTE_PAGE_SIZE = 200;
+const DEFAULT_ROUTE_PAGE_SIZE = 500;
 const DEFAULT_ROUTE_MAX_PAGES = 50;
 
 function entityRows(response) {

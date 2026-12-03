@@ -15,9 +15,9 @@ const routeHydrationCache = new Map();
 const routeHydrationInflight = new Map();
 const routeCollectionHydrationCache = new Map();
 const importedCollectionInflight = new Map();
-const MAX_ROUTE_HYDRATION_CACHE_ENTRIES = 128;
-const MAX_ROUTE_HYDRATION_CACHE_PROPERTIES = 25_000;
-const MAX_ROUTE_COLLECTION_CACHE_ENTRIES = 5;
+const MAX_ROUTE_HYDRATION_CACHE_ENTRIES = 500;
+const MAX_ROUTE_HYDRATION_CACHE_PROPERTIES = 100_000;
+const MAX_ROUTE_COLLECTION_CACHE_ENTRIES = 10;
 let routeHydrationCachedPropertyCount = 0;
 
 function manifestSignature(values = []) {
@@ -75,6 +75,30 @@ function cacheHydratedRoute(cacheKey, route) {
     }
 }
 
+export function readCachedHydratedRoutes(routes = [], userEmail = null) {
+    if (!Array.isArray(routes) || routes.length === 0) return [];
+    const hydrated = [];
+    for (const route of routes) {
+        const key = hydrationCacheKey(route, userEmail);
+        if (!key) continue;
+        const cached = readHydratedRouteCache(key);
+        if (cached && hasCompleteRouteMapPoints(cached)) hydrated.push(cached);
+    }
+    return hydrated;
+}
+
+export function seedHydratedRouteCache(routes = [], userEmail = null) {
+    if (!Array.isArray(routes) || routes.length === 0) return 0;
+    let seeded = 0;
+    for (const route of routes) {
+        const key = hydrationCacheKey(route, userEmail);
+        if (!key || !isRouteHydrationCacheable(route)) continue;
+        cacheHydratedRoute(key, route);
+        seeded += 1;
+    }
+    return seeded;
+}
+
 async function lookupRouteProperties({ hashes, routeId, userEmail }) {
     if (!Array.isArray(hashes) || hashes.length === 0) return [];
     return lookupRoutePropertiesInBatches({
@@ -87,6 +111,7 @@ async function lookupRouteProperties({ hashes, routeId, userEmail }) {
                 address_hashes: batchHashes,
                 ...(authorizedRouteId ? { route_id: authorizedRouteId } : {}),
                 user_email: userEmail,
+                fields: 'map',
                 limit: batchHashes.length
             }));
             return Array.isArray(response.data?.properties) ? response.data.properties : [];
@@ -179,6 +204,7 @@ export async function hydrateRoutesForMap(routes = [], userEmail = null, existin
             if (!request) {
                 request = withReadDeadline(() => base44.functions.invoke('getRoutePropertiesByHashes', {
                     route_ids: current.map(route => route.id),
+                    fields: 'map',
                 }), 30_000).finally(() => importedCollectionInflight.delete(requestKey));
                 importedCollectionInflight.set(requestKey, request);
             }

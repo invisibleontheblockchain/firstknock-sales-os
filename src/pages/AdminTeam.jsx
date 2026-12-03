@@ -147,13 +147,37 @@ export default function AdminTeam() {
 
     const teamMembers = teamRoster?.members || EMPTY_MEMBERS;
     const repSeatCount = getRepSeatCount(teamMembers);
-    const routeScope = useMemo(() => buildRepRouteScope(user, teamMembers), [user, teamMembers]);
+    // Managers already read their entire workspace via manager_id (matching
+    // Home's buildRepRouteScope(user)). Keeping their scope independent of
+    // teamMembers avoids a second route download when a manager also has their
+    // own TeamMember row and the roster resolves.
+    const routeScope = useMemo(
+        () => buildRepRouteScope(user, canManageTeam ? EMPTY_MEMBERS : teamMembers),
+        [user, canManageTeam, teamMembers]
+    );
 
     const needsRouteInventory = ['analytics', 'roster', 'logistics'].includes(activeTab);
+    const savedRoutesCacheKey = useMemo(() => [
+        'savedRoutes',
+        routeScope.userId,
+        routeScope.managerId,
+        routeScope.managerAccount ? 'manager' : 'rep',
+        routeScope.userEmail,
+    ], [routeScope]);
+    const cachedSavedRoutesState = canManageTeam ? queryClient.getQueryState(savedRoutesCacheKey) : null;
+    const cachedSavedRoutesInitial = useMemo(() => {
+        if (!canManageTeam || !cachedSavedRoutesState?.data) return undefined;
+        const raw = cachedSavedRoutesState.data;
+        const items = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : null);
+        if (!items) return undefined;
+        return items.filter((route) => route.status !== 'ARCHIVED');
+    }, [canManageTeam, cachedSavedRoutesState?.data]);
     const { data: routes = [], isSuccess: routesReady, isError: routesFailed, refetch: refetchRoutes } = useQuery({
         queryKey: ['allRoutes', managerId, user?.id, routeScope.assigneeIds.join(',')],
         staleTime: 1000 * 60 * 2,
         refetchOnWindowFocus: true,
+        initialData: cachedSavedRoutesInitial,
+        initialDataUpdatedAt: cachedSavedRoutesInitial ? cachedSavedRoutesState?.dataUpdatedAt : undefined,
         queryFn: async () => {
             if (!managerId) return [];
             const groups = await fetchKnockRouteGroups((filter, limit, skip, fields) => withReadDeadline(() => (
@@ -162,7 +186,10 @@ export default function AdminTeam() {
             const rows = collectKnockRoutes(groups, routeScope);
             return rows.filter((route) => route.status !== 'ARCHIVED');
         },
-        enabled: !!managerId && !!teamRoster && needsRouteInventory,
+        // Managers already know their route scope from user.id, so route
+        // inventory starts immediately alongside getTeamRoster instead of
+        // waiting in a waterfall.
+        enabled: !!managerId && (canManageTeam || !!teamRoster) && needsRouteInventory,
     });
 
     const { data: inviteCodes = [] } = useQuery({
@@ -186,7 +213,7 @@ export default function AdminTeam() {
         queryFn: async () => {
             const response = await withReadDeadline(() => base44.functions.invoke('getTeamMetrics', {
                 active_team_code: activeTeamCode, time_zone: timeZone,
-            }));
+            }), 30_000);
             if (!response.data?.success || response.data.manager_id !== managerId) throw new Error('Unable to verify company activity.');
             return response.data;
         },
