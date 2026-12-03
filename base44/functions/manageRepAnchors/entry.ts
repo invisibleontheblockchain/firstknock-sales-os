@@ -156,11 +156,11 @@ Deno.serve(async (req) => {
                         auto_assign: account.home_base_auto_assign !== false, configurable: true }
                     : { member_id: member.id, home_base: null, auto_assign: true, configurable: false };
             };
-            const managerBase = async () => {
+            // The manager's own saved account was read at the top of this request.
+            const managerBase = () => {
                 try {
-                    const verified = await verifiedMember(service, user.id, user.id);
-                    return { member_id: user.id, home_base: savedBase(verified.user.home_base),
-                        auto_assign: verified.user.home_base_auto_assign !== false, configurable: true };
+                    return { member_id: user.id, home_base: savedBase(user.home_base),
+                        auto_assign: user.home_base_auto_assign !== false, configurable: true };
                 } catch (error) {
                     if (!(error instanceof HttpError)) throw error;
                     return { member_id: user.id, home_base: null, auto_assign: true, configurable: false };

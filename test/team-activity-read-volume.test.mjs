@@ -102,3 +102,33 @@ for (const [name, body, totalsOf] of [
         assert.equal(totals.knocks, 3);
     });
 }
+
+for (const [name, body] of [['getTeamMetrics', { active_team_code: 'all', time_zone: 'UTC' }], ['getTeamLeaderboard', { period: 'today', time_zone: 'UTC' }]]) {
+    test(`${name} starts the tenant log read without waiting for the roster`, async () => {
+        const { client, reads } = clientWithReadLog();
+        const roster = client.asServiceRole.entities.TeamMember;
+        const order = [];
+        let releaseRoster;
+        const rosterGate = new Promise((resolve) => { releaseRoster = resolve; });
+        client.asServiceRole.entities.TeamMember = { filter: async (...args) => {
+            // The caller's own membership check must come first; only the team
+            // roster read (by manager_id) is held back.
+            if (!args[0]?.manager_id) return roster.filter(...args);
+            order.push('roster-start');
+            await rosterGate;
+            order.push('roster-done');
+            return roster.filter(...args);
+        } };
+        const logs = client.asServiceRole.entities.InteractionLog;
+        client.asServiceRole.entities.InteractionLog = { filter: async (query, ...rest) => {
+            if (query.manager_id && !order.includes('tenant-log')) order.push('tenant-log');
+            return logs.filter(query, ...rest);
+        } };
+        const pending = handlerFor(name, client)(body);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.ok(order.includes('tenant-log') && !order.includes('roster-done'), order.join(','));
+        releaseRoster();
+        assert.equal((await pending).status, 200);
+        assert.ok(reads.length > 0);
+    });
+}

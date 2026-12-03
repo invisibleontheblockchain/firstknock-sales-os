@@ -9,17 +9,35 @@ var NON_DOOR_SOURCES = /* @__PURE__ */ new Set(["house_note", "workflow_transiti
 var normalized = (value) => String(value || "").trim().toLowerCase();
 var identifier = (value) => String(value || "").trim();
 var dayFormatters = /* @__PURE__ */ new Map();
-function activityDayKey(value, timeZone = "UTC") {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
+var dayKeyBuckets = /* @__PURE__ */ new Map();
+var DAY_KEY_BUCKET_MS = 9e5;
+function formatActivityDay(ms, timeZone) {
   if (!dayFormatters.has(timeZone)) dayFormatters.set(timeZone, new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
   }));
-  const parts = Object.fromEntries(dayFormatters.get(timeZone).formatToParts(date).map((part) => [part.type, part.value]));
+  const parts = Object.fromEntries(dayFormatters.get(timeZone).formatToParts(new Date(ms)).map((part) => [part.type, part.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
+}
+// Formatting a date in a time zone is the slowest step here (~0.5 s per 40k
+// logs). Every UTC offset is a multiple of 15 minutes, so local midnight falls
+// on a 15-minute boundary and the whole bucket shares one day. A bucket is
+// cached only when its first and last millisecond agree, so this stays exact.
+function activityDayKey(value, timeZone = "UTC") {
+  const ms = new Date(value).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const bucket = Math.floor(ms / DAY_KEY_BUCKET_MS);
+  let zone = dayKeyBuckets.get(timeZone);
+  if (!zone || zone.size > 2e5) dayKeyBuckets.set(timeZone, zone = /* @__PURE__ */ new Map());
+  const cached = zone.get(bucket);
+  if (cached) return cached;
+  const start = bucket * DAY_KEY_BUCKET_MS;
+  const first = formatActivityDay(start, timeZone);
+  if (first !== formatActivityDay(start + DAY_KEY_BUCKET_MS - 1, timeZone)) return formatActivityDay(ms, timeZone);
+  zone.set(bucket, first);
+  return first;
 }
 function isTeamDoorLog(log) {
   return log?.counts_as_knock !== false && DOOR_STATUSES.has(String(log?.parsed_status || "").trim().toUpperCase()) && !NON_DOOR_SOURCES.has(normalized(log?.source)) && normalized(log?.raw_input_text) !== "photo proof uploaded";
@@ -116,6 +134,37 @@ function isTeamActivityScopeLog(log, {
   const actor = actorId ? resolveTeamLogMember(log, membersOrIndex) : null;
   return !!expectedManager && (actorId ? actorId === expectedManager || actor?.isTeamManager === true : !!normalized(managerEmail) && normalized(log?.created_by) === normalized(managerEmail));
 }
+// Scope, de-duplicate and order the logs once. Nothing here depends on the
+// period, so callers that need several periods share one result.
+function prepareTeamActivityLogs({
+  members = [],
+  logs = [],
+  managerId,
+  managerEmail = "",
+  ownedRouteIds = []
+} = {}) {
+  const index = buildTeamActivityIndex(members);
+  const unique = /* @__PURE__ */ new Map();
+  const scope = { managerId, managerEmail, ownedRouteIds: new Set(ownedRouteIds) };
+  logs.forEach((log, position) => {
+    if (!isTeamActivityScopeLog(log, scope, index)) return;
+    const key = activityKey(log, position);
+    const previous = unique.get(key);
+    if (!previous || Date.parse(log.updated_date || log.created_date) > Date.parse(previous.updated_date || previous.created_date)) unique.set(key, log);
+  });
+  // Parse each timestamp once rather than twice per comparison. Same
+  // comparison values on a stable sort, so the same order.
+  const ordered = [...unique.values()].map((log) => [Date.parse(log.updated_date || log.created_date), log]).sort((a, b) => b[0] - a[0]).map((entry) => entry[1]);
+  const actions = /* @__PURE__ */ new Set();
+  const deduped = [];
+  for (const log of ordered) {
+    const action = actionKey(log);
+    if (action && actions.has(action)) continue;
+    if (action) actions.add(action);
+    deduped.push(log);
+  }
+  return { index, logs: deduped };
+}
 function buildTeamActivity({
   members = [],
   logs = [],
@@ -125,9 +174,10 @@ function buildTeamActivity({
   restrictToMembers = false,
   period = "all",
   timeZone = "UTC",
-  now = /* @__PURE__ */ new Date()
+  now = /* @__PURE__ */ new Date(),
+  prepared = null
 } = {}) {
-  const index = buildTeamActivityIndex(members);
+  const { index, logs: orderedLogs } = prepared || prepareTeamActivityLogs({ members, logs, managerId, managerEmail, ownedRouteIds });
   const rows = members.filter((member) => member?.id).map((member) => ({
     id: member.id,
     user_id: member.user_id || null,
@@ -144,20 +194,7 @@ function buildTeamActivity({
   const totals = emptyMetrics();
   const outcomeCounts = Object.fromEntries([...DOOR_STATUSES].map((status) => [status, 0]));
   const days = /* @__PURE__ */ new Map();
-  const unique = /* @__PURE__ */ new Map();
-  const scope = { managerId, managerEmail, ownedRouteIds: new Set(ownedRouteIds) };
-  logs.forEach((log, position) => {
-    if (!isTeamActivityScopeLog(log, scope, index)) return;
-    const key = activityKey(log, position);
-    const previous = unique.get(key);
-    if (!previous || Date.parse(log.updated_date || log.created_date) > Date.parse(previous.updated_date || previous.created_date)) unique.set(key, log);
-  });
-  const actions = /* @__PURE__ */ new Set();
-  const ordered = [...unique.values()].sort((a, b) => Date.parse(b.updated_date || b.created_date) - Date.parse(a.updated_date || a.created_date));
-  for (const log of ordered) {
-    const action = actionKey(log);
-    if (action && actions.has(action)) continue;
-    if (action) actions.add(action);
+  for (const log of orderedLogs) {
     if (!isTeamLogInPeriod(log, period, timeZone, now)) continue;
     const member = resolveTeamLogMember(log, index);
     if (restrictToMembers && !member) continue;
@@ -394,12 +431,7 @@ async function loadTeamActivityContext(base44, { period = "all", now = /* @__PUR
     throw Object.assign(new Error("Your team manager could not be verified."), { status: 403 });
   }
   const service = base44.asServiceRole.entities;
-  const roster = (await loadAllTeamRows(service.TeamMember, { manager_id: managerId }, { pageSize: 500 })).filter((member) => identifier3(member.manager_id) === managerId);
   const manager = managerProfile(context.billingUser);
-  const members = buildTeamRoster(roster, manager, context.actor.id).map((member) => ({
-    ...member,
-    activity_member_ids: roster.filter((row) => row.user_id && identifier3(row.user_id) === identifier3(member.user_id)).map((row) => identifier3(row.id))
-  }));
   const days = { today: 1, week: 7, month: 30 }[period];
   const dateQuery = days ? {
     created_date: {
@@ -409,7 +441,19 @@ async function loadTeamActivityContext(base44, { period = "all", now = /* @__PUR
   } : {};
   const routeFilters = [{ manager_id: managerId }];
   if (manager.email) routeFilters.push({ created_by: manager.email });
-  const routeGroups = await mapWithConcurrency(routeFilters, (filter) => loadPages(service.SavedRoute, filter, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS }));
+  // The roster, the route ids and the tenant log read need only the verified
+  // manager, so they run together instead of one after another. The tenant read
+  // returns nearly every log.
+  const [rosterRows, routeGroups, tenantRows] = await Promise.all([
+    loadAllTeamRows(service.TeamMember, { manager_id: managerId }, { pageSize: 500 }),
+    mapWithConcurrency(routeFilters, (filter) => loadPages(service.SavedRoute, filter, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS })),
+    loadPages(service.InteractionLog, { manager_id: managerId, ...dateQuery }, { fields: TEAM_ACTIVITY_LOG_FIELDS })
+  ]);
+  const roster = rosterRows.filter((member) => identifier3(member.manager_id) === managerId);
+  const members = buildTeamRoster(roster, manager, context.actor.id).map((member) => ({
+    ...member,
+    activity_member_ids: roster.filter((row) => row.user_id && identifier3(row.user_id) === identifier3(member.user_id)).map((row) => identifier3(row.id))
+  }));
   const ownedRouteIds = /* @__PURE__ */ new Set();
   for (const group of routeGroups) for (const route of group) {
     const tenant = identifier3(route.manager_id);
@@ -428,19 +472,19 @@ async function loadTeamActivityContext(base44, { period = "all", now = /* @__PUR
     for (const id of [member.id, userId, ...member.activity_member_ids || []]) if (id) identities.rep_id.add(identifier3(id));
     for (const email of [identifier3(member.email), normalized5(member.email)]) if (email) identities.created_by.add(email);
   }
-  const filters = [{ manager_id: managerId }];
+  const filters = [];
   for (const [field, values] of Object.entries(identities)) {
     const items = [...values];
     for (let offset = 0; offset < items.length; offset += 100) filters.push({ [field]: { $in: items.slice(offset, offset + 100) } });
   }
-  // The tenant read returns nearly every log. The identity and route reads only
-  // exist for older logs with no manager_id, and they matched the same rows
-  // again (each log was read ~5 times). They now read only id + tenant, and any
-  // in-scope log the tenant read missed is then read once by id.
-  const [tenantRows, ...fallbackGroups] = await mapWithConcurrency(filters.map((filter, index) => ({ filter, index })), ({ filter, index }) => loadPages(
+  // The identity and route reads only exist for older logs with no manager_id,
+  // and they match the tenant read's rows again (each log ~5 times). They read
+  // only id + tenant, and any in-scope log the tenant read missed is then read
+  // once by id.
+  const fallbackGroups = await mapWithConcurrency(filters, (filter) => loadPages(
     service.InteractionLog,
     { ...filter, ...dateQuery },
-    { fields: index === 0 ? TEAM_ACTIVITY_LOG_FIELDS : LOG_TENANT_FIELDS }
+    { fields: LOG_TENANT_FIELDS }
   ));
   const unique = /* @__PURE__ */ new Map();
   for (const log of tenantRows) {
@@ -520,8 +564,10 @@ Deno.serve(async (req) => {
       timeZone,
       now
     };
-    const allTime = buildTeamActivity({ ...options, period: "all" });
-    const recent = buildTeamActivity({ ...options, period: "week" });
+    // Both periods share the same scoped, de-duplicated, ordered logs.
+    const prepared = prepareTeamActivityLogs(options);
+    const allTime = buildTeamActivity({ ...options, prepared, period: "all" });
+    const recent = buildTeamActivity({ ...options, prepared, period: "week" });
     const today = Date.parse(activityDayKey(now, timeZone));
     const dailyByDate = new Map(allTime.daily.map((day) => [day.date, day]));
     const trend = Array.from({ length: 14 }, (_, index) => {

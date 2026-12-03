@@ -65,6 +65,10 @@ async function updateRouteWithoutBounds(routeId, assignment) {
     return base44.entities.SavedRoute.update(routeId, assignmentWithoutRouteBounds(current, assignment));
 }
 
+// One shared empty roster while it loads. A fresh [] each render made a new
+// route scope each render, which re-subscribed to live updates every time.
+const EMPTY_MEMBERS = [];
+
 function TeamDataState({ failed, onRetry, label = 'team performance' }) {
     return (
         <div role={failed ? 'alert' : 'status'} className="rounded-xl border border-white/10 bg-[#111] px-4 py-5 text-center text-sm text-gray-400">
@@ -141,7 +145,7 @@ export default function AdminTeam() {
         refetchOnWindowFocus: true,
     });
 
-    const teamMembers = teamRoster?.members || [];
+    const teamMembers = teamRoster?.members || EMPTY_MEMBERS;
     const repSeatCount = getRepSeatCount(teamMembers);
     const routeScope = useMemo(() => buildRepRouteScope(user, teamMembers), [user, teamMembers]);
 
@@ -175,7 +179,9 @@ export default function AdminTeam() {
     const { data: teamMetrics, isSuccess: performanceReady, isLoading: metricsLoading,
         isError: performanceFailed, refetch: refetchPerformance } = useQuery({
         queryKey: ['teamMetrics', managerId, user?.id, activeTeamCode, timeZone],
-        staleTime: 10_000,
+        // These are all-time totals: a minute-old result is fine, and the poll
+        // below keeps them current. Live door events refresh the leaderboard only.
+        staleTime: 60_000,
         refetchInterval: 60_000,
         queryFn: async () => {
             const response = await withReadDeadline(() => base44.functions.invoke('getTeamMetrics', {
@@ -200,11 +206,13 @@ export default function AdminTeam() {
             routeScope,
             getRoutes: () => currentTeamRows.current.routes,
             getLogs: () => currentTeamRows.current.logs,
-            onRoutesChanged: () => queryClient.invalidateQueries({ queryKey: ['allRoutes', managerId] }),
-            onLogsChanged: () => {
-                queryClient.invalidateQueries({ queryKey: ['teamMetrics', managerId] });
-                queryClient.invalidateQueries({ queryKey: ['teamLeaderboard', managerId] });
-            },
+            // cancelRefetch: false lets a refresh already running finish; restarting
+            // it on every event meant a slow refresh could never land.
+            onRoutesChanged: () => queryClient.invalidateQueries({ queryKey: ['allRoutes', managerId] }, { cancelRefetch: false }),
+            // With reps knocking, door events arrive every few seconds. They used to
+            // re-run the all-time metrics every 15 s; those now follow their own
+            // one-minute poll, and only the leaderboard refreshes live.
+            onLogsChanged: () => queryClient.invalidateQueries({ queryKey: ['teamLeaderboard', managerId] }, { cancelRefetch: false }),
         });
     }, [managerId, queryClient, routeScope]);
 
@@ -896,10 +904,13 @@ export default function AdminTeam() {
                     {/* ANALYTICS TAB */}
                     <TabsContent value="analytics" className="space-y-3 md:space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
                         <p className="text-right text-xs text-gray-400">{teamMetrics?.scope?.label || 'All-time team activity'}</p>
-                        {performanceReady && routesReady ? (
-                            <TeamAnalyticsSummary members={activityMembers} allTime={teamMetrics?.all_time} recent={teamMetrics?.recent} routes={routes} />
+                        {/* The summary needs routes only for its active-route count, so it
+                            does not wait for the route list. */}
+                        {performanceReady ? (
+                            <TeamAnalyticsSummary members={activityMembers} allTime={teamMetrics?.all_time} recent={teamMetrics?.recent}
+                                routes={routes} routesReady={routesReady} routesFailed={routesFailed} />
                         ) : (
-                            <TeamDataState failed={performanceFailed || routesFailed} onRetry={() => { refetchPerformance(); refetchRoutes(); }} />
+                            <TeamDataState failed={performanceFailed} onRetry={() => refetchPerformance()} />
                         )}
                         {canManageTeam && (
                             <UserActivityHeatmap

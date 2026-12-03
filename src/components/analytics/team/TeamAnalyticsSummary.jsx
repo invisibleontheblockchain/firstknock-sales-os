@@ -2,11 +2,14 @@ import React, { useMemo } from 'react';
 import { Activity, Phone, Route, TrendingUp, Users, DollarSign } from 'lucide-react';
 import { getActiveTeamSize } from '@/lib/teamRoster';
 
-export default function TeamAnalyticsSummary({ members, allTime, recent, routes }) {
+// The active-route count waits for routesReady; the rest of the summary does not.
+export default function TeamAnalyticsSummary({ members, allTime, recent, routes = [], routesReady = true, routesFailed = false }) {
   const stats = useMemo(() => {
     const totals = recent?.totals;
     const activeReps = recent?.rows?.filter((row) => row.metrics.knocks > 0).length;
-    const activeRoutes = routes.filter((route) => ['ACTIVE', 'IN_PROGRESS'].includes(route.status)).length;
+    const activeRoutes = routesReady
+      ? routes.filter((route) => ['ACTIVE', 'IN_PROGRESS'].includes(route.status)).length
+      : null;
     return {
       teamSize: getActiveTeamSize(members),
       activeReps,
@@ -16,7 +19,7 @@ export default function TeamAnalyticsSummary({ members, allTime, recent, routes 
       activeRoutes,
       totalRevenue: allTime?.totals?.revenue,
     };
-  }, [members, allTime, recent, routes]);
+  }, [members, allTime, recent, routes, routesReady]);
 
   const revenueDisplay = stats.totalRevenue === undefined ? '—' : stats.totalRevenue >= 1000
     ? `$${(stats.totalRevenue / 1000).toFixed(1)}k` : `$${stats.totalRevenue}`;
@@ -27,7 +30,7 @@ export default function TeamAnalyticsSummary({ members, allTime, recent, routes 
     { label: '7D Knocks', value: stats.knocks ?? '—', sub: 'last 7 calendar days', icon: TrendingUp, color: 'text-yellow-400' },
     { label: 'Revenue', value: revenueDisplay, sub: 'all-time sales', icon: DollarSign, color: 'text-green-400' },
     { label: '7D Contact Rate', value: stats.contactRate === undefined ? '—' : `${stats.contactRate}%`, sub: 'last 7 calendar days', icon: Phone, color: 'text-orange-400' },
-    { label: 'Active Routes', value: stats.activeRoutes, sub: stats.conversion === undefined ? 'activity loading' : `${stats.conversion}% 7d conversion`, icon: Route, color: 'text-purple-400' },
+    { label: 'Active Routes', value: stats.activeRoutes ?? (routesFailed ? '—' : '…'), sub: stats.conversion === undefined ? 'activity loading' : `${stats.conversion}% 7d conversion`, icon: Route, color: 'text-purple-400' },
   ];
 
   return (

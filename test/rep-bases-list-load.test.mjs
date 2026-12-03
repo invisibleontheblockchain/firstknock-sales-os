@@ -62,8 +62,8 @@ test('Bases list reads rep accounts in parallel and never re-reads member rows',
     const result = await list();
     assert.equal(result.status, 200, JSON.stringify(result.data));
     assert.equal(counts.memberGets, 0);
-    // The handler's own saved-account check, the manager's base, then each joined rep once.
-    assert.equal(counts.userGets, 2 + 30 + 2);
+    // The handler's own saved-account read (which also gives the manager's base), then each joined rep once.
+    assert.equal(counts.userGets, 1 + 30 + 2);
     assert.ok(counts.maxInFlight > 1, 'rep accounts are read in parallel');
     assert.ok(counts.maxInFlight <= 9, 'with a bounded number in flight');
 });
