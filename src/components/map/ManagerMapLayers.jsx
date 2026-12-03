@@ -126,8 +126,8 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
                 key: `${pinKey(p)}:${idx}`, point, payload: { ...p, route_position: stopNumber },
                 style: {
                     radius: emphasized ? dotSize + 1.5 : dotSize, fillColor: color, fillOpacity: 1,
-                    color: approximate ? APPROXIMATE_ACCESS_COLOR : '#fff',
-                    weight: approximate ? (wideView ? 1.5 : 2.5) : emphasized ? 1.5 : wideView ? 0.4 : 1,
+                    color: approximate ? APPROXIMATE_ACCESS_COLOR : '#09090b',
+                    weight: approximate ? (wideView ? 1.5 : 2.5) : emphasized ? 1.4 : wideView ? 0.75 : 1.05,
                     stopLabel: showLabel ? { text: stopNumber, color: hasDecision ? outcomeColor(status) : 'rgba(255,255,255,0.9)',
                         size: sold ? Math.max(11, numberFontSize) : numberFontSize, weight: sold ? 800 : 600, offsetY: -5 } : null,
                 },
@@ -156,8 +156,8 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
             return;
         }
         const points = routeLinePoints.map(p => [Number(p.lat), Number(p.lng)]);
-        const style = { color: getRouteColor(activeRoute, activeRoute?.route_number || 1), weight: 2.5,
-            opacity: Math.max(0.75, mapSettings.lineOpacity || 0), dashArray: lineDashArray || '4,6', interactive: false };
+        const style = { color: getRouteColor(activeRoute, activeRoute?.route_number || 1), weight: 2.7,
+            opacity: Math.max(0.8, mapSettings.lineOpacity || 0), dashArray: lineDashArray || '4,6', interactive: false };
         if (!lineRef.current) {
             lineRef.current = L.polyline(points, style);
             group.addLayer(lineRef.current);

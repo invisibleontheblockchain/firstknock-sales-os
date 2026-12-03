@@ -80,13 +80,14 @@ test('zoomAdjustedPinSize scales smoothly both down when zooming out and up when
         );
     }
 
-    // Wide views (Image 1 z~8 and Image 2 z~7) are significantly smaller than the old flat 3px radius.
-    assert.ok(zoomAdjustedPinSize(DENSE_PIN_SIZE, 8) < 1.8);
+    // Wide views (Image 1 z~8 and Image 2 z~7) are significantly smaller than the old flat 3px radius
+    // while ~7% fuller than the first pass so dots read clearly across the map.
+    assert.ok(zoomAdjustedPinSize(DENSE_PIN_SIZE, 8) < 2.0);
     assert.ok(zoomAdjustedPinSize(DENSE_PIN_SIZE, 7) < zoomAdjustedPinSize(DENSE_PIN_SIZE, 8));
-    assert.ok(zoomAdjustedPinSize(DENSE_PIN_SIZE, 4) >= 1, 'never vanishes below 1px');
-    // Neighborhood reference zoom matches pinSize and street zooms still grow smoothly.
-    assert.equal(zoomAdjustedPinSize(DENSE_PIN_SIZE, 15), DENSE_PIN_SIZE);
-    assert.equal(zoomAdjustedPinSize(DENSE_PIN_SIZE, 19), DENSE_PIN_SIZE + 4);
+    assert.ok(zoomAdjustedPinSize(DENSE_PIN_SIZE, 4) >= 1.15, 'never vanishes below floor');
+    // Neighborhood and street zooms scale ~7% thicker smoothly as you zoom in.
+    assert.equal(zoomAdjustedPinSize(DENSE_PIN_SIZE, 15), 3.21);
+    assert.equal(zoomAdjustedPinSize(DENSE_PIN_SIZE, 19), 7.49);
     // Missing or invalid zoomLevel safely falls back to the base size.
     assert.equal(zoomAdjustedPinSize(3, undefined), 3);
     assert.equal(zoomAdjustedPinSize(3, NaN), 3);
@@ -104,7 +105,7 @@ test('savedRoutePinZoomStyle keeps a crisp dark rim on route dots and scales dec
     const defaultRimClose = layer.savedRoutePinZoomStyle({
         pinSize: 3, zoomLevel: 15, style: { pinBorderWidth: 0 }, isSold: false, hasDecision: false,
     });
-    assert.ok(defaultRimWide.weight >= 0.65 && defaultRimWide.weight <= 0.8);
+    assert.ok(defaultRimWide.weight >= 0.75 && defaultRimWide.weight <= 0.9);
     assert.equal(defaultRimWide.stroke, true);
     assert.ok(defaultRimClose.weight > defaultRimWide.weight);
 
@@ -115,7 +116,7 @@ test('savedRoutePinZoomStyle keeps a crisp dark rim on route dots and scales dec
     const borderedClose = layer.savedRoutePinZoomStyle({
         pinSize: 3, zoomLevel: 15, style: { pinBorderWidth: 2 }, isSold: false, hasDecision: false,
     });
-    assert.ok(borderedWide.weight < borderedClose.weight && borderedWide.weight >= 0.65);
+    assert.ok(borderedWide.weight < borderedClose.weight && borderedWide.weight >= 0.75);
     assert.equal(borderedClose.weight, 2);
 
     // SOLD emphasis scales proportionally at wide zoom instead of adding a flat +2px blob.
@@ -123,7 +124,7 @@ test('savedRoutePinZoomStyle keeps a crisp dark rim on route dots and scales dec
     const soldWide = layer.savedRoutePinZoomStyle({ pinSize: 3, zoomLevel: 7, style: { pinBorderWidth: 0 }, isSold: true, hasDecision: true });
     assert.ok(soldWide.radius > normalWide.radius);
     assert.ok(soldWide.radius - normalWide.radius < 1, 'SOLD bonus stays proportional when zoomed out');
-    assert.ok(soldWide.weight < 1, 'decision outline shrinks at wide zoom');
+    assert.ok(soldWide.weight <= 1, 'decision outline stays subtle at wide zoom');
 });
 
 test('saved routes stay clean dots when zoomed all the way out and scale up smoothly in place without rebuilds', () => {
@@ -175,6 +176,9 @@ test('saved routes stay clean dots when zoomed all the way out and scale up smoo
     assert.equal(entry.routeLines.line.options.opacity, 0);
     assert.equal(entry.routeLines.hitAttached, false);
 
+    // Recorded decisions use dark outlines (never glaring white rings that turn dots into white blobs).
+    assert.equal(entry.doorPins[1].options.color, '#000');
+
     // Tapping a zoomed-out route dot still selects the route.
     entry.doorPins[0].fire('click', {});
     assert.equal(selectedCount, 1);
@@ -184,13 +188,13 @@ test('saved routes stay clean dots when zoomed all the way out and scale up smoo
     // Zooming to z=8 (Image 1): dots scale up slightly, still compact, still no #14 badge ring or spaghetti line.
     layer.applySavedRouteZoom(entry, { zoomLevel: 8, pinSize: activePinSize, style });
     const rAt8 = entry.doorPins[0].options.radius;
-    assert.ok(rAt8 > rAt65 && rAt8 < 1.8);
+    assert.ok(rAt8 > rAt65 && rAt8 < 2.0);
     assert.equal(entry.centerLayers.circleAttached, false);
     assert.equal(entry.routeLines.line.options.opacity, 0);
 
-    // Zooming to z=10: route line gently fades in, badge still hidden until z=11.
+    // Zooming to z=10: route line gently fades in (~7% bolder), badge still hidden until z=11.
     layer.applySavedRouteZoom(entry, { zoomLevel: 10, pinSize: activePinSize, style });
-    assert.ok(entry.routeLines.line.options.opacity > 0 && entry.routeLines.line.options.opacity < 0.7);
+    assert.ok(entry.routeLines.line.options.opacity > 0.45 && entry.routeLines.line.options.opacity < 0.75);
     assert.equal(entry.routeLines.hitAttached, true);
     assert.equal(entry.centerLayers.circleAttached, false);
 
@@ -202,8 +206,9 @@ test('saved routes stay clean dots when zoomed all the way out and scale up smoo
 
     layer.applySavedRouteZoom(entry, { zoomLevel: 15, pinSize: activePinSize, style });
     assert.equal(entry.centerLayers.circle.options.radius, 14);
-    assert.equal(entry.doorPins[0].options.radius, 3);
-    assert.equal(entry.routeLines.line.options.opacity, 0.7);
+    assert.equal(entry.doorPins[0].options.radius, 3.21);
+    assert.equal(entry.routeLines.line.options.weight, 3.21);
+    assert.equal(entry.routeLines.line.options.opacity, 0.75);
 
     // Zooming back out detaches the badge and shrinks the dots back cleanly.
     layer.applySavedRouteZoom(entry, { zoomLevel: 6.5, pinSize: activePinSize, style });

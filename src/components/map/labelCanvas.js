@@ -15,7 +15,7 @@ export const DECLUTTER_MAX_ZOOM = 13;
 export function declutterSpacingPx(zoom, radius, weight = 0, group = 'route') {
     if (!Number.isFinite(zoom) || zoom >= DECLUTTER_MAX_ZOOM) return 0;
     const dia = Math.max(1, Number(radius) || 1) * 2 + Math.max(0, Number(weight) || 0);
-    const mult = zoom >= 12 ? 0.95 : zoom >= 11 ? 1.05 : zoom >= 10 ? 1.12 : 1.2;
+    const mult = zoom >= 12 ? 0.9 : zoom >= 11 ? 0.98 : zoom >= 10 ? 1.05 : 1.12;
     const groupFactor = group === 'decision' ? 0.85 : 1;
     return Math.max(2.5, Number((dia * mult * groupFactor).toFixed(2)));
 }
