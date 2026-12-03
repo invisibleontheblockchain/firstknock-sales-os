@@ -104,7 +104,7 @@ test('Run Route keeps every stop visible with explicit outcome presentation', ()
     assert.match(checklist, /<RouteFunnelTabs/);
     assert.match(checklist, /<TodoRouteFilters/);
     assert.match(checklist, /aria-label=\{`Navigate to \$\{buildFullAddress\(prop\)\}`\}/);
-    assert.match(checklist, /\{ id: 'sold', label: 'Sold', count: stats\.sold \}/);
+    assert.match(checklist, /\{ id: 'sold', label: appointmentSetting \? 'Set' : 'Sold', count: stats\.sold \}/);
     assert.match(checklist, /propertyStages\[p\.address_hash\] !== CHECKLIST_STAGES\.COMPLETED/);
     assert.match(checklist, /routePositionByHash/);
     assert.match(checklist, /data-radix-scroll-area-viewport/);

@@ -1,8 +1,10 @@
 import React from 'react';
-import { OUTCOME_OPTIONS, outcomeBorder, outcomeTint } from '@/components/logic/outcomeStatus';
+import { outcomeBorder, outcomeTint } from '@/components/logic/outcomeStatus';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 export default function QuickMarkButtons({ onMark, disabled, size = 'normal' }) {
     const isLarge = size === 'large';
+    const { options: OUTCOME_OPTIONS } = useOutcomeVocabulary();
     
     return (
         <div className={`grid grid-cols-2 ${isLarge ? 'gap-3' : 'gap-2'}`}>

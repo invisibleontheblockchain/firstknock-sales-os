@@ -2,6 +2,7 @@ import React from 'react';
 import { Badge } from "@/components/ui/badge";
 import { format } from 'date-fns';
 import { CheckCircle2, XCircle, Clock, Home, MessageSquare, Image, MapPin, Trash2, UserX } from 'lucide-react';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 const STATUS_ICONS = {
     SOLD: { icon: CheckCircle2, color: 'text-[#39FF4A]', bg: 'bg-[#2EEB57]/10' },
@@ -16,6 +17,7 @@ const STATUS_ICONS = {
 };
 
 export default function PropertyHistory({ logs, onClearDecision, allowDeleteAll = false }) {
+    const { appointmentSetting } = useOutcomeVocabulary();
     if (!logs || logs.length === 0) {
         return (
             <div className="text-center py-6 border border-dashed border-gray-800 rounded-xl bg-gray-900/20">
@@ -39,7 +41,7 @@ export default function PropertyHistory({ logs, onClearDecision, allowDeleteAll 
                     : noteMatch?.[1]?.trim();
                 const phoneMatch = log.raw_input_text?.match(/Phone:\s*(.+?)(\s*\||$)/);
                 const phone = phoneMatch?.[1]?.trim();
-                const timeMatch = log.raw_input_text?.match(/(?:Time|Callback):\s*(.+?)(\s*\||$)/);
+                const timeMatch = log.raw_input_text?.match(/(?:Time|Callback|Appointment):\s*(.+?)(\s*\||$)/);
                 const callbackTime = timeMatch?.[1]?.trim();
 
                 return (
@@ -52,7 +54,7 @@ export default function PropertyHistory({ logs, onClearDecision, allowDeleteAll 
                                 </div>
                                 <div>
                                     <Badge variant="outline" className={`text-[10px] h-5 border-0 ${config.bg} ${config.color}`}>
-                                        {log.parsed_status}
+                                        {appointmentSetting && log.parsed_status === 'SOLD' ? 'SET' : log.parsed_status}
                                     </Badge>
                                 </div>
                             </div>

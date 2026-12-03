@@ -13,7 +13,8 @@ import PropertyNoteSection from './PropertyNoteSection';
 import RemoveRouteStopButton from '@/components/routes/RemoveRouteStopButton';
 import AddRouteStopButton from '@/components/routes/AddRouteStopButton';
 import { routeCanTakeProperty } from '@/lib/routeStopAddition';
-import { outcomeBorder, outcomeColor, outcomeLabel, outcomeTint, withoutHouseNotes } from '@/components/logic/outcomeStatus';
+import { outcomeBorder, outcomeColor, outcomeTint, withoutHouseNotes } from '@/components/logic/outcomeStatus';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 import { APPROXIMATE_ACCESS_COLOR, approximateAccessStops } from '@/lib/approximateAccess';
 
 // The badge under the address reflects the most recent logged decision, so a
@@ -81,6 +82,7 @@ export default function ManagerPropertyDetailSheet({
     const [showSaleAmount, setShowSaleAmount] = React.useState(false);
     const [saleAmount, setSaleAmount] = React.useState('');
     const [saleAmountError, setSaleAmountError] = React.useState('');
+    const { appointmentSetting, label: outcomeLabel } = useOutcomeVocabulary();
 
     React.useEffect(() => {
         setShowCallbackPrompt(false);
@@ -120,6 +122,8 @@ export default function ManagerPropertyDetailSheet({
 
     const handleQuickMark = async (status, { skipSaleAmount = false } = {}) => {
         if (status === 'SOLD') {
+            // An appointment-setting team records a set, not a sale: no amount.
+            if (appointmentSetting) skipSaleAmount = true;
             if (!showSaleAmount && !skipSaleAmount) {
                 setShowSaleAmount(true);
                 setShowCallbackPrompt(false);
@@ -134,7 +138,7 @@ export default function ManagerPropertyDetailSheet({
             }
             const logData = {
                 address_hash: selectedProperty.address_hash,
-                raw_input_text: parsed.value === null ? 'Marked as SOLD' : `Marked as SOLD | Sale: $${parsed.value}`,
+                raw_input_text: appointmentSetting ? 'Marked as SET' : parsed.value === null ? 'Marked as SOLD' : `Marked as SOLD | Sale: $${parsed.value}`,
                 parsed_status: 'SOLD'
             };
             if (parsed.value !== null) logData.sale_amount = parsed.value;
@@ -142,7 +146,7 @@ export default function ManagerPropertyDetailSheet({
             if (saved === false) return;
             resetSaleForm();
             setSelectedProperty(null);
-            toast.success('Sale saved');
+            toast.success(appointmentSetting ? 'Set saved' : 'Sale saved');
             return;
         }
 
@@ -173,7 +177,7 @@ export default function ManagerPropertyDetailSheet({
         const saved = await handleLogResult(selectedProperty, status);
         if (saved === false) return;
         setSelectedProperty(null);
-        toast.success(`Logged as ${status}`);
+        toast.success(`Logged as ${outcomeLabel(status)}`);
     };
 
     return (

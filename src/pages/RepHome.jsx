@@ -80,6 +80,7 @@ import KnockLimitBanner from '@/components/upgrade/KnockLimitBanner';
 import { createOutcomeIdempotencyKey, getOutcomeGateFromError } from '@/components/upgrade/knockGate';
 import { ensureRepRouteIdentity, repRouteIdentityNeedsClaim } from '@/lib/repRouteIdentity';
 import { geocodeAddress } from '@/lib/geocoding';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 import { calculateRouteDistanceMiles, isValidRoutePoint } from '@/lib/routeBounds';
 import { getFieldRoutesCapability } from '@/api/fieldRoutes';
 import { useFieldRoutesInspectionQueue } from '@/components/fieldroutes/useFieldRoutesInspectionQueue';
@@ -137,6 +138,7 @@ export default function RepHome() {
   const [selectedProperty, setSelectedProperty] = useState(null);
   const [, setSelectedPropertyIndex] = useState(null);
   const [filterStatus, setFilterStatus] = useState('all');
+  const { appointmentSetting, wins } = useOutcomeVocabulary();
   const [showKeptOnFile, setShowKeptOnFile] = useState(false);
   const [todoRouteTypes, setTodoRouteTypes] = useState([...DEFAULT_TODO_ROUTE_FILTERS]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -758,7 +760,7 @@ export default function RepHome() {
   // Log Result Mutation
   const createLogMutation = useMutation({
     mutationFn: async (logData) => {
-      const { property_snapshot, callback_contact_name, callback_contact_phone, callback_time, optimistic_id, ...persistedLog } = logData;
+      const { property_snapshot, callback_contact_name, callback_contact_phone, callback_time, appointment_time, optimistic_id, ...persistedLog } = logData;
       const response = await base44.functions.invoke('recordKnockOutcome', {
         action: 'record',
         idempotency_key: createOutcomeIdempotencyKey('rep-knock'),
@@ -809,7 +811,10 @@ export default function RepHome() {
       );
       if (confirmed) replaceOptimisticLog(logData?.optimistic_id, confirmed);
 
-      if (logData?.parsed_status === 'CALLBACK' && logData?.next_eligible_date) {
+      // A set (appointment-setting workspaces) books the appointment the rep
+      // just made, so it shows in Appointments with the homeowner's contact.
+      const appointmentSet = logData?.parsed_status === 'SOLD' && !!logData?.appointment_time;
+      if ((logData?.parsed_status === 'CALLBACK' && logData?.next_eligible_date) || appointmentSet) {
         try {
           const p = logData.property_snapshot || {};
           const fullAddress = p.full_address || p.address || `${p.house_number || ''} ${p.street_name || ''}`.trim();
@@ -820,23 +825,25 @@ export default function RepHome() {
               full_address: fullAddress,
               homeowner_name: logData.callback_contact_name || null,
               phone: logData.callback_contact_phone || null,
-              scheduled_date: logData.next_eligible_date,
+              scheduled_date: appointmentSet ? logData.appointment_time : logData.next_eligible_date,
               industry: 'other',
               status: 'scheduled',
-              outcome: 'follow_up',
+              outcome: appointmentSet ? 'pending' : 'follow_up',
               route_id: result?.interaction?.route_id || logData.route_id || activeRoute?.id || null,
               assigned_rep: teamMember?.id || user?.id || null,
               assigned_rep_name: teamMember?.name || user?.full_name || null,
               zip_code: p.zip_code || p.zip || null,
               lat: p.lat || null,
               lng: p.lng || null,
-              notes: logData.raw_input_text || 'Callback scheduled from Run Route'
+              notes: logData.raw_input_text || (appointmentSet ? 'Appointment set from Run Route' : 'Callback scheduled from Run Route')
             });
             queryClient.invalidateQueries({ queryKey: ['appointments'] });
           }
         } catch (error) {
           console.error('Interaction saved, but callback appointment creation failed', error);
-          toast.warning('Outcome saved, but the callback could not be added to Appointments.');
+          toast.warning(appointmentSet
+            ? 'Set saved, but the appointment could not be added to Appointments.'
+            : 'Outcome saved, but the callback could not be added to Appointments.');
         }
       }
 
@@ -1711,7 +1718,7 @@ export default function RepHome() {
       ? {
           sale_date: logData.sale_date || new Date().toISOString(),
           property_address: buildFullAddress(prop),
-          homeowner_name: prop.owner_full_name || prop.owner_name || prop.ownerFullName || null,
+          homeowner_name: logData.callback_contact_name || prop.owner_full_name || prop.owner_name || prop.ownerFullName || null,
           rep_id: teamMember?.id || user?.id || null,
           rep_name: teamMember?.name || user?.full_name || user?.name || user?.email || null,
           route_name: activeRoute?.name || null,
@@ -2089,7 +2096,7 @@ export default function RepHome() {
                     { id: 'all', label: 'All', count: stats.total },
                     { id: 'todo', label: 'Todo', count: stats.todo },
                     { id: 'done', label: 'Done', count: stats.done },
-                    { id: 'sold', label: 'Sold', count: stats.sold },
+                    { id: 'sold', label: appointmentSetting ? 'Set' : 'Sold', count: stats.sold },
                   ]}
                 />
 
@@ -2153,7 +2160,7 @@ export default function RepHome() {
                             {filterStatus === 'done' || filterStatus === 'sold' ? <CheckCircle2 className="w-7 h-7 text-green-500" /> : <Navigation className="w-7 h-7 text-gray-600" />}
                         </div>
                         <p className="text-gray-500 text-sm font-medium">
-                            {searchQuery ? 'No matches' : filterStatus === 'done' ? 'No completed outcomes yet' : filterStatus === 'sold' ? 'No sales yet' : filterStatus === 'todo' ? 'No open opportunities' : 'No route stops'}
+                            {searchQuery ? 'No matches' : filterStatus === 'done' ? 'No completed outcomes yet' : filterStatus === 'sold' ? `No ${wins.toLowerCase()} yet` : filterStatus === 'todo' ? 'No open opportunities' : 'No route stops'}
                         </p>
                     </div> :
 

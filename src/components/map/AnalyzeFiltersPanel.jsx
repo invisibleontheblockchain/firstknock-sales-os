@@ -1,6 +1,7 @@
 import React from 'react';
 import { BarChart3, X, Users, Filter } from 'lucide-react';
 import { DECISION_FILTERS } from './routeDecisionFilters';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 export default function AnalyzeFiltersPanel({
   BRAND,
@@ -11,6 +12,7 @@ export default function AnalyzeFiltersPanel({
   setDecisionFilter,
   onClose,
 }) {
+  const { appointmentSetting } = useOutcomeVocabulary();
   return (
     <div className="fixed inset-0 z-[2000]">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
@@ -47,7 +49,7 @@ export default function AnalyzeFiltersPanel({
                         : 'bg-white/[0.04] border-white/10 text-white/60 hover:bg-white/[0.08]'
                     }`}
                   >
-                    {option.label}
+                    {appointmentSetting && option.id === 'sold' ? 'SETS' : option.label}
                   </button>
                 );
               })}

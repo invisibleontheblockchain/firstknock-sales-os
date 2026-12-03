@@ -1,4 +1,4 @@
-import { Check, Phone, Ban, Home, Clock, UserX, CircleSlash } from 'lucide-react';
+import { Check, CalendarCheck, Phone, Ban, Home, Clock, UserX, CircleSlash } from 'lucide-react';
 
 // Single source of truth for how a logged outcome looks. These values are the
 // knock tab's (PropertyDetailSheet) — it is the established surface, so the
@@ -59,10 +59,23 @@ export const OUTCOME_SHORT_LABELS = {
     NOT_QUALIFIED: 'NQ',
 };
 
-export const outcomeShortLabel = (status) => OUTCOME_SHORT_LABELS[status] || status;
+export const outcomeShortLabel = (status, { appointmentSetting = false } = {}) => (
+    appointmentSetting && status === 'SOLD' ? 'SET' : OUTCOME_SHORT_LABELS[status] || status);
+
+// An appointment-setting workspace books appointments rather than closing
+// sales. Its win is still stored as SOLD, so history, analytics and route
+// state carry on unchanged; only the words and the icon differ.
+const APPOINTMENT_SET_OPTION = { id: 'SOLD', label: 'Set', icon: CalendarCheck, color: '#39FF4A' };
+
+export const outcomeOptions = ({ appointmentSetting = false } = {}) => (appointmentSetting
+    ? OUTCOME_OPTIONS.map((option) => (option.id === 'SOLD' ? APPOINTMENT_SET_OPTION : option))
+    : OUTCOME_OPTIONS);
 
 const OUTCOME_LABELS = { ELIGIBLE: 'Todo', ...Object.fromEntries(OUTCOME_OPTIONS.map(({ id, label }) => [id, label])) };
-export const outcomeLabel = (status) => OUTCOME_LABELS[status] || String(status || '').replaceAll('_', ' ');
+export const outcomeLabel = (status, { appointmentSetting = false } = {}) => {
+    if (appointmentSetting && status === 'SOLD') return APPOINTMENT_SET_OPTION.label;
+    return OUTCOME_LABELS[status] || String(status || '').replaceAll('_', ' ');
+};
 
 export const formatRunRouteAge = (age) => String(age || '')
     .replace(/^(\d+)d$/, '$1 days ago')
