@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 import { 
     LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, Legend
 } from 'recharts';
@@ -20,6 +21,7 @@ const BRAND = {
 };
 
 export default function RepPerformanceDetail({ member, performance, metricsLoading, teamAverage, onClose, routes = [] }) {
+    const { wins } = useOutcomeVocabulary();
     
     // 1. Coaching Tips Query
     const { data: coaching, isLoading: tipsLoading } = useQuery({
@@ -98,7 +100,7 @@ export default function RepPerformanceDetail({ member, performance, metricsLoadi
                             <Award className="w-4 h-4 md:w-6 md:h-6" />
                         </div>
                         <div className="min-w-0">
-                            <p className="text-[9px] md:text-sm text-gray-400 truncate">Sales</p>
+                            <p className="text-[9px] md:text-sm text-gray-400 truncate">{wins}</p>
                             <p className="text-lg md:text-2xl font-bold text-white">{myStats?.sales ?? '—'}</p>
                         </div>
                     </CardContent>

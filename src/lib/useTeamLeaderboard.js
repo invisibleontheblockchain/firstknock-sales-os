@@ -3,7 +3,7 @@ import { base44 } from '@/api/base44Client';
 import { getManagerIdForAccount, isManagerAccount, isRepAccount } from '@/lib/roles';
 import { leaderboardDayKey } from './teamLeaderboardDay.js';
 
-export function useTeamLeaderboard(user, period = 'today') {
+export function useTeamLeaderboard(user, period = 'today', { refetchInterval = 60_000 } = {}) {
     const managerId = getManagerIdForAccount(user);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     return useQuery({
@@ -16,8 +16,8 @@ export function useTeamLeaderboard(user, period = 'today') {
         enabled: !!managerId && (isManagerAccount(user) || isRepAccount(user)),
         // A result under a minute old is reused when the Team tab or dashboard
         // mounts again; the minute poll keeps it current.
-        staleTime: 60_000,
-        refetchInterval: 60_000,
+        staleTime: Math.min(60_000, refetchInterval),
+        refetchInterval,
     });
 }
 

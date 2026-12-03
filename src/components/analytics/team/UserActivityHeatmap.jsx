@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
@@ -108,6 +109,7 @@ function LoadingGrid() {
 }
 
 function ActivityCell({ cell, compact = false, member, showProductionTotals }) {
+  const { wins } = useOutcomeVocabulary();
   const name = member?.name || member?.email || 'Team member';
   const dayLabel = format(cell.date, 'EEEE, MMMM d');
   const ariaLabel = cell.isFuture
@@ -158,7 +160,7 @@ function ActivityCell({ cell, compact = false, member, showProductionTotals }) {
             </div>
             <div>
               <div className="text-sm font-black text-[#2EEB57]">{cell.sales}</div>
-              <div className="text-[9px] uppercase tracking-wide text-white/35">Sales</div>
+              <div className="text-[9px] uppercase tracking-wide text-white/35">{wins}</div>
             </div>
             {showProductionTotals && (
               <div>
@@ -196,6 +198,7 @@ export default function UserActivityHeatmap({
   scopeLabel = 'Team',
 }) {
   const [preset, setPreset] = useState('this_week');
+  const { wins } = useOutcomeVocabulary();
   const [now, setNow] = useState(() => new Date());
   const [customStart, setCustomStart] = useState(() => toActivityDateInput(subDays(new Date(), 6)));
   const [customEnd, setCustomEnd] = useState(() => toActivityDateInput(new Date()));
@@ -326,7 +329,7 @@ export default function UserActivityHeatmap({
                 </div>
                 <p className="mt-0.5 text-[10px] text-white/40 md:text-sm">
                   {rankByPerformance
-                    ? 'Ranked by sales, then recorded revenue, then usage.'
+                    ? `Ranked by ${wins.toLowerCase()}, then recorded revenue, then usage.`
                     : 'One green dot means that user logged activity that day.'}
                 </p>
                 <p className="mt-1 text-[9px] font-bold uppercase tracking-[0.12em] text-white/25">
@@ -425,7 +428,7 @@ export default function UserActivityHeatmap({
                     tone="text-[#2EEB57]"
                   />
                   <SummaryMetric
-                    label="Sales"
+                    label={wins}
                     value={summary.totalSales.toLocaleString()}
                     detail="confirmed across complete history"
                     icon={CheckCircle2}
@@ -574,9 +577,9 @@ export default function UserActivityHeatmap({
 
                       <dl className="grid grid-cols-3 border-y border-white/[0.055] bg-black/25">
                         <div className="min-w-0 px-2 py-2.5 text-center">
-                          <dt className="text-[8px] font-black uppercase tracking-[0.1em] text-white/[0.28]">Sales</dt>
+                          <dt className="text-[8px] font-black uppercase tracking-[0.1em] text-white/[0.28]">{wins}</dt>
                           <dd
-                            aria-label={`${memberName}: ${row.totalSales} confirmed sales in ${range.label}`}
+                            aria-label={`${memberName}: ${row.totalSales} confirmed ${wins.toLowerCase()} in ${range.label}`}
                             className="mt-0.5 truncate font-mono text-base font-black text-[#7CFF9C]"
                           >
                             {row.totalSales}
@@ -712,10 +715,10 @@ export default function UserActivityHeatmap({
                       <th
                         scope="col"
                         aria-sort={rankByPerformance ? 'descending' : undefined}
-                        title="Confirmed sales logged in the selected date range"
+                        title={`Confirmed ${wins.toLowerCase()} logged in the selected date range`}
                         className="w-20 min-w-20 bg-[#0C0F0C] px-3 py-3 text-right text-[9px] font-black uppercase tracking-[0.12em] text-white/30"
                       >
-                        Sales
+                        {wins}
                       </th>
                       <th
                         scope="col"
@@ -811,7 +814,7 @@ export default function UserActivityHeatmap({
                     {showProductionTotals && (
                       <>
                         <td
-                          aria-label={`${row.member?.name || row.member?.email || 'Unnamed user'}: ${row.totalSales} confirmed sales in ${range.label}`}
+                          aria-label={`${row.member?.name || row.member?.email || 'Unnamed user'}: ${row.totalSales} confirmed ${wins.toLowerCase()} in ${range.label}`}
                           className="bg-[#0B0E0B] px-3 py-2 text-right font-mono text-sm font-black text-[#7CFF9C]"
                         >
                           {row.totalSales}

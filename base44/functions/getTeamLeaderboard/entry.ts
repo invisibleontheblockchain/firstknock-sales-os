@@ -89,10 +89,12 @@ function resolveTeamLogMember(log, membersOrIndex = []) {
   return index.byEmail.get(normalized(log?.created_by)) || null;
 }
 function emptyMetrics() {
-  return { sales: 0, knocks: 0, doorsKnocked: 0, talkedTo: 0, conversion: 0, contactRate: 0, revenue: 0, callbacks: 0 };
+  return { sales: 0, knocks: 0, doorsKnocked: 0, talkedTo: 0, conversion: 0, contactRate: 0, revenue: 0, callbacks: 0, outcomes: {} };
 }
 function addLog(metrics, log) {
   const status = String(log.parsed_status || "").trim().toUpperCase();
+  // Door decisions by outcome, so a day reads as "42 knocked, 3 set, 25 no answer".
+  metrics.outcomes[status] = (metrics.outcomes[status] || 0) + 1;
   metrics.knocks += 1;
   metrics.doorsKnocked += 1;
   if (status === "SOLD") {

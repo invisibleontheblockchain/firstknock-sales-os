@@ -1,9 +1,11 @@
 import React, { useMemo } from 'react';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 import { ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
 import { ActivitySquare } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 
 export default function TeamActivityTrend({ daily }) {
+  const { wins } = useOutcomeVocabulary();
   const data = useMemo(() => (daily || []).map((day) => ({ ...day, date: format(parseISO(day.date), 'MMM d') })), [daily]);
 
   return (
@@ -25,7 +27,7 @@ export default function TeamActivityTrend({ daily }) {
             <Tooltip contentStyle={{ background: '#050505', border: '1px solid #222', borderRadius: 12 }} />
             <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '12px' }} />
             <Bar yAxisId="left" dataKey="knocks" name="Knocks" fill="#2a2a2a" radius={[4, 4, 0, 0]} barSize={22} />
-            <Line yAxisId="right" type="monotone" dataKey="sales" name="Sales" stroke="#22c55e" strokeWidth={3} dot={{ r: 3 }} />
+            <Line yAxisId="right" type="monotone" dataKey="sales" name={wins} stroke="#22c55e" strokeWidth={3} dot={{ r: 3 }} />
           </ComposedChart>
         </ResponsiveContainer>
       </div>
