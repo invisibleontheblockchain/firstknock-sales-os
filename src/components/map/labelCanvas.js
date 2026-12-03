@@ -5,6 +5,87 @@ import { isWithinTapTarget } from './mapTapTarget.js';
 import { liveZoomCanvasClass } from './liveZoomCanvas.js';
 
 const classes = new WeakMap();
+export const DECLUTTER_MAX_ZOOM = 13;
+
+/**
+ * Minimum screen-space center-to-center spacing (px) between decluttered map
+ * dots at wide zooms so dense routes read as crisp individual dots instead of
+ * overlapping mush. Returns 0 at zoom >= 13 so every house dot renders.
+ */
+export function declutterSpacingPx(zoom, radius, weight = 0, group = 'route') {
+    if (!Number.isFinite(zoom) || zoom >= DECLUTTER_MAX_ZOOM) return 0;
+    const dia = Math.max(1, Number(radius) || 1) * 2 + Math.max(0, Number(weight) || 0);
+    const mult = zoom >= 12 ? 0.95 : zoom >= 11 ? 1.05 : zoom >= 10 ? 1.12 : 1.2;
+    const groupFactor = group === 'decision' ? 0.85 : 1;
+    return Math.max(2.5, Number((dia * mult * groupFactor).toFixed(2)));
+}
+
+/**
+ * World-locked spatial hash pass for one canvas draw frame. Coordinates are
+ * projected in Web Mercator pixels at half-zoom steps so panning produces zero
+ * shimmer while zooming smoothly reveals more dots as screen space opens up.
+ */
+export function createDeclutterPass(zoom) {
+    if (!Number.isFinite(zoom) || zoom >= DECLUTTER_MAX_ZOOM) return null;
+    const gridZoom = Math.floor(zoom * 2) / 2;
+    const worldSize = 256 * (2 ** gridZoom);
+    const buckets = new Map();
+
+    return {
+        accept(layer) {
+            const group = layer.options?.declutterGroup;
+            if (!group) return true;
+            const latlng = layer._latlng;
+            const lat = Number(latlng?.lat);
+            const lng = Number(latlng?.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return true;
+
+            const minDist = declutterSpacingPx(zoom, layer._radius, layer.options?.weight || 0, group);
+            if (!(minDist > 0)) return true;
+
+            const wx = ((lng + 180) / 360) * worldSize;
+            const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+            const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+            const wy = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * worldSize;
+
+            let bucket = buckets.get(group);
+            if (!bucket) {
+                bucket = { cellSize: Math.max(6, Math.ceil(minDist * 1.35)), cells: new Map() };
+                buckets.set(group, bucket);
+            }
+
+            const cellSize = bucket.cellSize;
+            const cx = Math.floor(wx / cellSize);
+            const cy = Math.floor(wy / cellSize);
+            const always = Boolean(layer.options?.declutterAlways);
+
+            if (!always) {
+                const effectiveDist = Math.min(minDist, cellSize);
+                const minDistSq = effectiveDist * effectiveDist;
+                for (let dx = -1; dx <= 1; dx++) {
+                    for (let dy = -1; dy <= 1; dy++) {
+                        const list = bucket.cells.get(`${cx + dx},${cy + dy}`);
+                        if (!list) continue;
+                        for (let i = 0; i < list.length; i += 2) {
+                            const ddx = list[i] - wx;
+                            const ddy = list[i + 1] - wy;
+                            if (ddx * ddx + ddy * ddy < minDistSq) return false;
+                        }
+                    }
+                }
+            }
+
+            const key = `${cx},${cy}`;
+            let list = bucket.cells.get(key);
+            if (!list) {
+                list = [];
+                bucket.cells.set(key, list);
+            }
+            list.push(wx, wy);
+            return true;
+        },
+    };
+}
 
 export function labelGeometry(point, label, measure) {
     if (!label || label.text === null || label.text === undefined || label.text === '') return null;
@@ -24,6 +105,15 @@ export function createLabelCanvas(L) {
         const Renderer = liveZoomCanvasClass(L).extend({
             _updateCircle(layer) {
                 if (!this._drawing || !(layer._radius > 0) || layer._empty()) return;
+                if (this._declutter && layer.options?.declutterGroup) {
+                    if (!this._declutter.accept(layer)) {
+                        layer._declutterSkipped = true;
+                        return;
+                    }
+                    layer._declutterSkipped = false;
+                } else if (layer._declutterSkipped) {
+                    layer._declutterSkipped = false;
+                }
                 const p = layer._point;
                 const ctx = this._ctx;
                 // Keep sub-pixel radii instead of Leaflet's Math.round so dots
@@ -48,7 +138,13 @@ export function createLabelCanvas(L) {
                 return width;
             },
             _draw() {
-                L.Canvas.prototype._draw.call(this);
+                const zoom = this._map?.getZoom?.();
+                this._declutter = createDeclutterPass(zoom);
+                try {
+                    L.Canvas.prototype._draw.call(this);
+                } finally {
+                    this._declutter = null;
+                }
                 const ctx = this._ctx;
                 const bounds = this._redrawBounds;
                 ctx.save();
@@ -66,7 +162,7 @@ export function createLabelCanvas(L) {
                 ctx.shadowOffsetY = 1;
                 for (let order = this._drawFirst; order; order = order.next) {
                     const layer = order.layer;
-                    if (!layer.options.stopLabel || layer._empty() || (bounds && !layer._pxBounds.intersects(bounds))) continue;
+                    if (!layer.options.stopLabel || layer._declutterSkipped || layer._empty() || (bounds && !layer._pxBounds.intersects(bounds))) continue;
                     const label = layer._stopLabelGeometry;
                     if (!label) continue;
                     ctx.font = label.font;

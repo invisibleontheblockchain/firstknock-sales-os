@@ -4,7 +4,8 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { DENSE_PIN_SIZE, zoomAdjustedPinSize } from '../src/components/map/densePinSize.js';
-import { createLabelCanvas } from '../src/components/map/labelCanvas.js';
+import { createDeclutterPass, createLabelCanvas, DECLUTTER_MAX_ZOOM, declutterSpacingPx } from '../src/components/map/labelCanvas.js';
+import { isWithinTapTarget } from '../src/components/map/mapTapTarget.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -91,26 +92,31 @@ test('zoomAdjustedPinSize scales smoothly both down when zooming out and up when
     assert.equal(zoomAdjustedPinSize(3, NaN), 3);
 });
 
-test('savedRoutePinZoomStyle respects pinBorderWidth: 0 and scales decision rings & SOLD bonus with zoom', () => {
+test('savedRoutePinZoomStyle keeps a crisp dark rim on route dots and scales decision rings & SOLD bonus with zoom', () => {
     const leaflet = createMockLeaflet();
     const layer = loadSavedRouteLayer(leaflet);
 
-    // Regression: pinBorderWidth: 0 used to fall through `|| 1` and draw a thick 1px black outline.
-    const borderless = layer.savedRoutePinZoomStyle({
+    // Even when a pin theme defaults to pinBorderWidth: 0 (neon_grid/dense), route dots
+    // keep a crisp hairline dark rim so dense clusters read as individual dots rather than mush.
+    const defaultRimWide = layer.savedRoutePinZoomStyle({
         pinSize: 3, zoomLevel: 8, style: { pinBorderWidth: 0 }, isSold: false, hasDecision: false,
     });
-    assert.equal(borderless.weight, 0);
-    assert.equal(borderless.stroke, false);
+    const defaultRimClose = layer.savedRoutePinZoomStyle({
+        pinSize: 3, zoomLevel: 15, style: { pinBorderWidth: 0 }, isSold: false, hasDecision: false,
+    });
+    assert.ok(defaultRimWide.weight >= 0.65 && defaultRimWide.weight <= 0.8);
+    assert.equal(defaultRimWide.stroke, true);
+    assert.ok(defaultRimClose.weight > defaultRimWide.weight);
 
-    // Non-zero border width scales down at wide zoom and restores at close zoom.
+    // Explicit thicker borders scale down at wide zoom and restore at close zoom.
     const borderedWide = layer.savedRoutePinZoomStyle({
-        pinSize: 3, zoomLevel: 7, style: { pinBorderWidth: 1 }, isSold: false, hasDecision: false,
+        pinSize: 3, zoomLevel: 7, style: { pinBorderWidth: 2 }, isSold: false, hasDecision: false,
     });
     const borderedClose = layer.savedRoutePinZoomStyle({
-        pinSize: 3, zoomLevel: 15, style: { pinBorderWidth: 1 }, isSold: false, hasDecision: false,
+        pinSize: 3, zoomLevel: 15, style: { pinBorderWidth: 2 }, isSold: false, hasDecision: false,
     });
-    assert.ok(borderedWide.weight < borderedClose.weight && borderedWide.weight > 0);
-    assert.equal(borderedClose.weight, 1);
+    assert.ok(borderedWide.weight < borderedClose.weight && borderedWide.weight >= 0.65);
+    assert.equal(borderedClose.weight, 2);
 
     // SOLD emphasis scales proportionally at wide zoom instead of adding a flat +2px blob.
     const normalWide = layer.savedRoutePinZoomStyle({ pinSize: 3, zoomLevel: 7, style: { pinBorderWidth: 0 } });
@@ -293,4 +299,49 @@ test('labelCanvas applies live zoomStyle on _project and draws sub-pixel circle 
     marker._radius = 0;
     renderer._updateCircle(marker);
     assert.equal(arcs.length, 1, 'radius 0 is skipped cleanly');
+});
+
+test('wide-zoom decluttering spaces dense clusters into distinct crisp dots and turns off at street zoom', () => {
+    assert.ok(declutterSpacingPx(7, 1.51, 0.65, 'route') >= 4);
+    assert.equal(declutterSpacingPx(DECLUTTER_MAX_ZOOM, 2.5, 0.85, 'route'), 0);
+    assert.equal(createDeclutterPass(DECLUTTER_MAX_ZOOM), null);
+
+    // 100 houses packed tightly inside a 0.015 deg (~1 mile) Florida neighborhood.
+    const tightCluster = Array.from({ length: 100 }, (_, i) => ({
+        _latlng: { lat: 27.27 + (i % 10) * 0.0015, lng: -80.35 + Math.floor(i / 10) * 0.0015 },
+        _radius: 1.51,
+        options: { weight: 0.65, declutterGroup: 'route', declutterAlways: i === 0 },
+    }));
+
+    // At zoom 7, overlapping dots are thinned so only crisp well-spaced dots render.
+    const passAt7 = createDeclutterPass(7);
+    const keptAt7 = tightCluster.filter((layer) => passAt7.accept(layer));
+    assert.ok(keptAt7.length >= 1 && keptAt7.length < 15, `expected decluttered cluster at z=7, got ${keptAt7.length}`);
+
+    // A second pass at zoom 7 accepts the exact same dots (world-locked, zero pan shimmer).
+    const passAt7Again = createDeclutterPass(7);
+    assert.deepEqual(
+        tightCluster.map((layer) => passAt7Again.accept(layer)),
+        tightCluster.map((layer) => keptAt7.includes(layer))
+    );
+
+    // Zooming in to z=11 reveals significantly more individual dots in the same cluster.
+    const passAt11 = createDeclutterPass(11);
+    const keptAt11 = tightCluster.filter((layer) => passAt11.accept({ ...layer, _radius: 2.13 }));
+    assert.ok(keptAt11.length > keptAt7.length, `expected more dots at z=11 (${keptAt11.length}) than z=7 (${keptAt7.length})`);
+
+    // A recorded decision dot at the exact same location as an unvisited dot is never blocked by it.
+    const decisionDot = {
+        _latlng: tightCluster[0]._latlng,
+        _radius: 2.19,
+        options: { weight: 0.75, declutterGroup: 'decision' },
+    };
+    assert.equal(passAt7.accept(decisionDot), true);
+
+    // Skipped markers do not intercept taps meant for drawn dots.
+    const point = (x, y) => ({ x, y, distanceTo: (other) => Math.hypot(other.x - x, other.y - y) });
+    const skippedMarker = { _radius: 3, _point: point(0, 0), _clickTolerance: () => 12, _declutterSkipped: true, options: {} };
+    assert.equal(isWithinTapTarget(skippedMarker, point(0, 0)), false);
+    skippedMarker._declutterSkipped = false;
+    assert.equal(isWithinTapTarget(skippedMarker, point(0, 0)), true);
 });
