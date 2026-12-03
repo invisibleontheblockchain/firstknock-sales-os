@@ -52,10 +52,21 @@ function parseWindow(body: any) {
   return { start, end, timeZone };
 }
 
-async function fetchAll(entity: any, query: any, sort: string, label: string): Promise<any[]> {
+// Only the fields this report reads; full log rows also carry addresses,
+// notes and photo links.
+const LOG_FIELDS = [
+  "id", "manager_id", "source", "created_date", "created_by",
+  "logged_by_user_id", "rep_id", "counts_as_knock", "parsed_status"
+];
+const CANVAS_EVENT_FIELDS = [
+  "id", "manager_id", "write_status", "client_recorded_at",
+  "actor_user_id", "actor_team_member_id", "outcome"
+];
+
+async function fetchAll(entity: any, query: any, sort: string, label: string, fields?: string[]): Promise<any[]> {
   const rows: any[] = [];
   for (let skip = 0; skip < MAX_RECORDS_PER_QUERY; skip += PAGE_SIZE) {
-    const page = asArray(await entity.filter(query, sort, PAGE_SIZE, skip));
+    const page = asArray(await entity.filter(query, sort, PAGE_SIZE, skip, fields));
     rows.push(...page);
     if (page.length < PAGE_SIZE) return rows;
   }
@@ -66,15 +77,21 @@ async function fetchAll(entity: any, query: any, sort: string, label: string): P
   );
 }
 
+// Building an Intl.DateTimeFormat is slow; one per time zone, not one per row.
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function timeZoneDayKey(value: any, timeZone: string): string | null {
   const date = new Date(value || "");
   if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(date);
+  if (!dayFormatters.has(timeZone)) {
+    dayFormatters.set(timeZone, new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }));
+  }
+  const parts = dayFormatters.get(timeZone)!.formatToParts(date);
   const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return byType.year && byType.month && byType.day
     ? `${byType.year}-${byType.month}-${byType.day}`
@@ -209,34 +226,37 @@ Deno.serve(async (req) => {
     const range = { $gte: start.toISOString(), $lt: end.toISOString() };
     const managerId = String(user.id);
 
-    const members = await fetchAll(
+    // The roster and both activity reads only need managerId, so they run together.
+    const membersPromise = fetchAll(
       base44.asServiceRole.entities.TeamMember,
       { manager_id: managerId },
       "-created_date",
       "Team roster"
     );
-    const scopedMembers = members.filter((member) => String(member?.manager_id || "") === managerId);
-    const identityIndex = buildIdentityIndex(user, scopedMembers);
-
     // Never authorize service-role legacy logs by roster email; only the stamped
     // tenant key is safe for manager-level aggregation.
     const modernLogsPromise = fetchAll(
       base44.asServiceRole.entities.InteractionLog,
       { manager_id: managerId, created_date: range },
       "-created_date",
-      "Knock activity"
+      "Knock activity",
+      LOG_FIELDS
     );
     const canvasEventsPromise = fetchAll(
       base44.asServiceRole.entities.CanvasHouseEvent,
       { manager_id: managerId, write_status: "committed", client_recorded_at: range },
       "-client_recorded_at",
-      "Canvas activity"
+      "Canvas activity",
+      CANVAS_EVENT_FIELDS
     );
 
-    const [modernLogs, canvasEvents] = await Promise.all([
+    const [members, modernLogs, canvasEvents] = await Promise.all([
+      membersPromise,
       modernLogsPromise,
       canvasEventsPromise
     ]);
+    const scopedMembers = members.filter((member) => String(member?.manager_id || "") === managerId);
+    const identityIndex = buildIdentityIndex(user, scopedMembers);
     const logsById = new Map<string, any>();
     for (const log of modernLogs) {
       if (log?.id) logsById.set(String(log.id), log);

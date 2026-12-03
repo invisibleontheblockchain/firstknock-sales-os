@@ -143,18 +143,46 @@ Deno.serve(async (req) => {
                 if (batch.length < 500) break;
                 if (page === 99) throw new HttpError(503, 'The team is too large to load.');
             }
-            const bases = [];
-            for (const member of [{ id: user.id, name: user.full_name || 'Manager' }, ...members]) {
+            // The member rows above are this request's own reads, so each rep needs
+            // only their User record, and those are read in parallel. This used to
+            // re-read every TeamMember and its User one at a time (two serial reads
+            // per rep). The checks are the ones verifiedMember applies.
+            const listedBase = (member, account) => {
+                const verified = !!account && account.id === member.user_id
+                    && (account.team_manager_id || account.data?.team_manager_id) === user.id
+                    && !!normalized(member.email) && normalized(member.email) === normalized(account.email);
+                return verified
+                    ? { member_id: member.id, home_base: savedBase(account.home_base),
+                        auto_assign: account.home_base_auto_assign !== false, configurable: true }
+                    : { member_id: member.id, home_base: null, auto_assign: true, configurable: false };
+            };
+            // The manager's own saved account was read at the top of this request.
+            const managerBase = () => {
                 try {
-                    const verified = await verifiedMember(service, user.id, member.id);
-                    bases.push({ member_id: member.id, home_base: savedBase(verified.user.home_base),
-                        auto_assign: verified.user.home_base_auto_assign !== false, configurable: true });
+                    return { member_id: user.id, home_base: savedBase(user.home_base),
+                        auto_assign: user.home_base_auto_assign !== false, configurable: true };
                 } catch (error) {
                     if (!(error instanceof HttpError)) throw error;
-                    bases.push({ member_id: member.id, home_base: null, auto_assign: true, configurable: false });
+                    return { member_id: user.id, home_base: null, auto_assign: true, configurable: false };
                 }
-            }
-            return Response.json({ bases });
+            };
+            const memberBases = new Array(members.length);
+            let next = 0;
+            const worker = async () => {
+                while (next < members.length) {
+                    const index = next++;
+                    const member = members[index];
+                    const account = member.user_id
+                        ? await service.entities.User.get(member.user_id).catch(() => null)
+                        : null;
+                    memberBases[index] = listedBase(member, account);
+                }
+            };
+            const [ownBase] = await Promise.all([
+                managerBase(),
+                ...Array.from({ length: Math.min(members.length, 8) }, worker),
+            ]);
+            return Response.json({ bases: [ownBase, ...memberBases] });
         }
         if (action === 'save_base') {
             const { user: rep } = await verifiedMember(service, user.id, String(body.member_id || ''));
