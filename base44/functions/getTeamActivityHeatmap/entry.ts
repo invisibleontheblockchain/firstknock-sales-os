@@ -63,12 +63,25 @@ const CANVAS_EVENT_FIELDS = [
   "actor_user_id", "actor_team_member_id", "outcome"
 ];
 
+const PAGE_WAVE_SIZE = 4;
+
 async function fetchAll(entity: any, query: any, sort: string, label: string, fields?: string[]): Promise<any[]> {
   const rows: any[] = [];
-  for (let skip = 0; skip < MAX_RECORDS_PER_QUERY; skip += PAGE_SIZE) {
-    const page = asArray(await entity.filter(query, sort, PAGE_SIZE, skip, fields));
-    rows.push(...page);
-    if (page.length < PAGE_SIZE) return rows;
+  const first = asArray(await entity.filter(query, sort, PAGE_SIZE, 0, fields));
+  rows.push(...first);
+  if (first.length < PAGE_SIZE) return rows;
+  for (let skip = PAGE_SIZE; skip < MAX_RECORDS_PER_QUERY; skip += PAGE_SIZE * PAGE_WAVE_SIZE) {
+    const offsets: number[] = [];
+    for (let i = 0; i < PAGE_WAVE_SIZE && skip + i * PAGE_SIZE < MAX_RECORDS_PER_QUERY; i += 1) {
+      offsets.push(skip + i * PAGE_SIZE);
+    }
+    const wave = await Promise.all(
+      offsets.map((offset) => entity.filter(query, sort, PAGE_SIZE, offset, fields).then(asArray))
+    );
+    for (const page of wave) {
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) return rows;
+    }
   }
   throw new HttpError(
     503,
