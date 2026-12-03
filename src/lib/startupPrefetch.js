@@ -11,6 +11,7 @@ import { readCachedRoutePins } from '@/lib/routeMapPinCache';
 import { loadRunRouteList, readCachedRunRouteList } from '@/lib/runRouteList';
 import { pageNameForPath, preloadPage } from '@/lib/pagePreload';
 import { warmMapTiles } from '@/lib/mapTileWarmup';
+import { teamRosterQueryOptions } from '@/lib/teamRosterQuery';
 
 // Pages that only route the account onward. Their destination is known as soon
 // as the account loads, so its chunk and first reads can start right away.
@@ -31,6 +32,14 @@ export function startLandingPrefetch(queryClient, user, pathname = globalThis.lo
   if (!user) return;
   const page = destinationPage(user, pathname);
   preloadPage(page);
+  if (page === 'AdminTeam') {
+    const rosterOptions = teamRosterQueryOptions(user, {
+      invoke: (...args) => base44.functions.invoke(...args),
+      read: withReadDeadline,
+    });
+    if (rosterOptions.enabled) queryClient.prefetchQuery(rosterOptions);
+    return;
+  }
   if (page !== 'Home' || !isManagerAccount(user)) return;
   // The saved view's basemap tiles download while the map chunk does.
   warmMapTiles(user);

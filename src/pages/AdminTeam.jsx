@@ -30,6 +30,7 @@ import { getManagerIdForAccount, hasUnlimitedTeamAccess, isManagerAccount, isOwn
 import { withReadDeadline } from '@/lib/readRequest';
 import { subscribeToTeamUpdates, TEAM_ROUTE_FIELDS } from '@/lib/teamQueryLoading';
 import { buildTeamRoster, getRepSeatCount } from '@/lib/teamRoster';
+import { teamRosterQueryOptions } from '@/lib/teamRosterQuery';
 import ActiveRepLocations from '@/components/team/ActiveRepLocations';
 import TimeClockTab from '@/components/team/TimeClockTab';
 import { noteServerRouteOptimization } from '@/lib/serverRouteOptimizationJobs';
@@ -132,20 +133,14 @@ export default function AdminTeam() {
         isLoading: teamLoading,
         refetch: refetchTeamMembers,
     } = useQuery({
-        queryKey: ['teamMembers', managerId, user?.id],
-        queryFn: async () => {
-            const res = await withReadDeadline(() => base44.functions.invoke('getTeamRoster', {}));
-            if (!res.data?.success || res.data.manager_id !== managerId) {
-                throw new Error('Unable to verify the team roster.');
-            }
-            return res.data;
-        },
-        enabled: !!managerId,
-        staleTime: 1000 * 60 * 2,
+        ...teamRosterQueryOptions(user, {
+            invoke: (...args) => base44.functions.invoke(...args),
+            read: withReadDeadline,
+        }),
         refetchOnWindowFocus: true,
     });
 
-    const teamMembers = teamRoster?.members || EMPTY_MEMBERS;
+    const teamMembers = Array.isArray(teamRoster?.members) ? teamRoster.members : EMPTY_MEMBERS;
     const repSeatCount = getRepSeatCount(teamMembers);
     // Managers already read their entire workspace via manager_id (matching
     // Home's buildRepRouteScope(user)). Keeping their scope independent of
