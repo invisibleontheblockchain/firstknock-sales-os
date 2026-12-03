@@ -42,14 +42,18 @@ export function savedRoutePinZoomStyle({ pinSize, zoomLevel, style = {}, isSold 
 
     let weight;
     if (hasDecision) {
-        weight = Math.max(0.6, Number((2 * scale).toFixed(2)));
+        weight = Math.max(0.75, Number((2 * scale).toFixed(2)));
     } else if (style.fillStyle === 'outline') {
-        weight = Math.max(0.7, Number((2 * scale).toFixed(2)));
+        weight = Math.max(0.75, Number((2 * scale).toFixed(2)));
     } else {
+        // Keep a crisp dark hairline rim even when the pin theme defaults to
+        // pinBorderWidth: 0 so dense route dots read as individual dots rather
+        // than melting together into solid color blobs.
         const configured = style.pinBorderWidth !== undefined && style.pinBorderWidth !== null
             ? Number(style.pinBorderWidth)
             : 1;
-        weight = configured > 0 ? Math.max(0.35, Number((configured * scale).toFixed(2))) : 0;
+        const baseRim = configured > 0 ? configured : 0.85;
+        weight = Math.max(0.65, Number((baseRim * scale).toFixed(2)));
     }
 
     return { radius, weight, stroke: weight > 0 };
@@ -300,7 +304,10 @@ export function buildSavedRouteGroup({
         });
 
         let drawn = 0;
-        for (const property of doors) {
+        let anchorAssigned = false;
+        const decisionPins = [];
+        for (let doorIndex = 0; doorIndex < doors.length; doorIndex++) {
+            const property = doors[doorIndex];
             if (drawn >= MAX_DOOR_PINS_PER_ROUTE) break;
             if (!passesQuickFilter(property, style.quickFilter)) continue;
             const hasDecision = hasRecordedDecision(property);
@@ -314,24 +321,32 @@ export function buildSavedRouteGroup({
             const point = [Number(property.lat), Number(property.lng)];
             // Recorded decisions use the same colors as Run Route across every saved route.
             const decisionColor = hasDecision ? outcomeColor(decisionStatus(property)) : null;
+            const isAnchor = !hasDecision && !anchorAssigned;
+            if (isAnchor) anchorAssigned = true;
             // No separate transparent hitbox: the global 12px canvas tap slop
             // covers tapping without doubling the layer count.
             const circle = circleMarker(point, {
                 radius: pinZoom.radius,
                 fillColor: decisionColor || color,
                 fillOpacity: hasDecision ? 1 : (style.pinOpacity || 1),
-                color: hasDecision ? (decisionColor === '#FFFFFF' ? '#111827' : '#FFFFFF') : (style.fillStyle === 'outline' ? color : (style.pinBorderColor || '#000')),
+                color: hasDecision ? (decisionColor === '#FFFFFF' ? '#111827' : '#FFFFFF') : (style.fillStyle === 'outline' ? color : (style.pinBorderColor || '#09090b')),
                 weight: pinZoom.weight,
                 stroke: pinZoom.stroke,
+                declutterGroup: style.decisionFilterActive ? null : (hasDecision ? 'decision' : 'route'),
+                declutterAlways: isAnchor,
                 zoomStyle: isSold ? soldZoomStyle : hasDecision ? decisionZoomStyle : normalZoomStyle,
                 stopLabel: style.showLabels ? { text: doorLabelText(property, style), size: 8, weight: 700, centered: true } : null,
             });
             circle.__sold = isSold;
             circle.__hasDecision = hasDecision;
             circle.on('click', selectRoute);
-            group.addLayer(circle);
+            if (hasDecision) decisionPins.push(circle);
+            else group.addLayer(circle);
             doorPins.push(circle);
         }
+        // Add recorded decision pins after unvisited route dots so outcomes
+        // stay cleanly visible on top at every zoom level.
+        for (const circle of decisionPins) group.addLayer(circle);
     }
 
     return { group, doorPins, centerLayers, routeLines };
