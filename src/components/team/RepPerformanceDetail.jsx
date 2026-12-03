@@ -44,14 +44,21 @@ export default function RepPerformanceDetail({ member, performance, metricsLoadi
         [routes]
     );
 
+    const initialCompletedRoutes = useMemo(
+        () => routes.filter(route => route.status === 'COMPLETED'),
+        [routes]
+    );
+
     // 4. Completed Routes (History)
     const { data: completedRoutes = [] } = useQuery({
         queryKey: ['completedRoutes', member.id],
+        placeholderData: initialCompletedRoutes.length ? initialCompletedRoutes : undefined,
+        staleTime: 1000 * 60 * 2,
         queryFn: async () => {
-            const res = await base44.entities.SavedRoute.filter({ 
+            const res = await base44.entities.SavedRoute.filter({
                 assigned_to: member.id,
                 status: 'COMPLETED'
-            }, '-updated_date', 50);
+            }, '-updated_date', 50, 0, ['id', 'name', 'updated_date', 'status', 'metrics', 'assigned_to']);
             return Array.isArray(res) ? res : (res?.items || []);
         }
     });

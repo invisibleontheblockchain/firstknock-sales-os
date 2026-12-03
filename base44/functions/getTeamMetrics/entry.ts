@@ -304,6 +304,14 @@ async function resolveOutcomeBillingContext(base44, authenticatedUser) {
     return personalContext;
   }
   if (!managerId && !teamAccount && (actor.is_owner === true || normalized3(actor.role) === "admin")) return personalContext;
+  // Start the own-roster read alongside the membership check for non-owner
+  // managers, without awaiting it here so downstream tenant log reads start
+  // immediately as soon as the membership check clears.
+  const mayBePersonalManager = !managerId && !teamAccount;
+  const prefetchedOwnRosterPromise = mayBePersonalManager
+    ? loadAllTeamRows(base44.asServiceRole.entities.TeamMember, { manager_id: actor.id }, { pageSize: 500 })
+    : null;
+  if (prefetchedOwnRosterPromise) prefetchedOwnRosterPromise.catch(() => {});
   const memberships = await loadAllTeamRows(base44.asServiceRole.entities.TeamMember, {
     user_id: actor.id,
     ...managerId ? { manager_id: managerId } : {}
@@ -313,15 +321,17 @@ async function resolveOutcomeBillingContext(base44, authenticatedUser) {
   );
   if (!managerId) {
     const managerIds = [...new Set(verified.map((member) => String(member.manager_id)))];
-    if (!managerIds.length && !teamAccount) return personalContext;
+    if (!managerIds.length && !teamAccount) return { ...personalContext, prefetchedMembersPromise: prefetchedOwnRosterPromise };
     if (managerIds.length !== 1) throw membershipRequired();
     managerId = managerIds[0];
   }
   const teamMember = selectCanonicalTeamMember(verified, actor, { managerId, memberId });
   if (!teamMember) throw membershipRequired();
+  const prefetchedTeamRosterPromise = loadAllTeamRows(base44.asServiceRole.entities.TeamMember, { manager_id: managerId }, { pageSize: 500 });
+  prefetchedTeamRosterPromise.catch(() => {});
   const billingUser = await base44.asServiceRole.entities.User.get(managerId).catch(() => null);
   if (!billingUser || !isCompanyManager(billingUser)) throw membershipRequired();
-  return { actor, billingUser, managerId, teamMember };
+  return { actor, billingUser, managerId, teamMember, prefetchedMembersPromise: prefetchedTeamRosterPromise };
 }
 
 // base44/shared/teamRoster.js
@@ -357,7 +367,7 @@ var normalized5 = (value) => identifier3(value).toLowerCase();
 var asArray = (value) => Array.isArray(value) ? value : value?.items;
 var unavailable = (message) => Object.assign(new Error(message), { status: 503 });
 var PAGE_WAVE_SIZE = 4;
-async function loadPages(entity, query, { pageSize = 5e3, maxPages = 100, fields = void 0 } = {}) {
+async function loadPages(entity, query, { pageSize = 5e3, maxPages = 100, fields = void 0, countTotal = false } = {}) {
   const rows = /* @__PURE__ */ new Map();
   const signatures = /* @__PURE__ */ new Set();
   const absorbPage = (result) => {
@@ -369,41 +379,40 @@ async function loadPages(entity, query, { pageSize = 5e3, maxPages = 100, fields
     signatures.add(signature);
     return false;
   };
+  const countPromise = countTotal && typeof entity.count === "function"
+    ? Promise.resolve().then(() => entity.count(query)).then((value) => (Number.isFinite(Number(value)) ? Number(value) : null)).catch(() => null)
+    : Promise.resolve(null);
   const first = asArray(await entity.filter(query, "-created_date", pageSize, 0, fields));
   if (absorbPage(first)) return [...rows.values()];
-  // Large teams span multiple 5k pages. Fetch subsequent pages in small
-  // parallel waves instead of serially so 40k logs take ~3 RTTs instead of 9.
-  for (let page = 1; page < maxPages; page += PAGE_WAVE_SIZE) {
-    const waveCount = Math.min(PAGE_WAVE_SIZE, maxPages - page);
+  const knownTotal = await countPromise;
+  // When total count is known, request only the exact remaining pages instead
+  // of firing wasted deep-skip scans past the end of the dataset.
+  const exactPages = Number.isFinite(knownTotal) && knownTotal >= first.length
+    ? Math.min(maxPages, Math.max(2, Math.ceil(knownTotal / pageSize)))
+    : null;
+  for (let page = 1; page < maxPages; ) {
+    const waveLimit = exactPages && page < exactPages
+      ? Math.min(PAGE_WAVE_SIZE, exactPages - page)
+      : Math.min(PAGE_WAVE_SIZE, maxPages - page);
     const wave = await Promise.all(
-      Array.from({ length: waveCount }, (_, offset) => (
+      Array.from({ length: waveLimit }, (_, offset) => (
         entity.filter(query, "-created_date", pageSize, (page + offset) * pageSize, fields).then(asArray)
       ))
     );
     for (const result of wave) {
       if (absorbPage(result)) return [...rows.values()];
     }
+    page += waveLimit;
   }
   throw unavailable("There is too much activity to summarize. Choose a shorter period.");
 }
-// Legacy fallback reads only exist for rows missing manager_id. Explicitly
-// matching missing, null or empty manager_id (same pattern timeClock uses)
-// avoids scanning the entire 40k modern dataset ~5 times over and never depends
-// on how $ne treats absent fields, falling back if an older runtime rejects $or.
-var MISSING_MANAGER_OR = [
-  { manager_id: { $exists: false } },
-  { manager_id: null },
-  { manager_id: "" }
-];
-async function loadLegacyPages(entity, filter, _managerId, extraQuery, options) {
-  try {
-    return await loadPages(entity, { ...filter, $or: MISSING_MANAGER_OR, ...extraQuery }, options);
-  } catch (error) {
-    const status = Number(error?.status || error?.response?.status || 0);
-    if (status !== 400) throw error;
-    return loadPages(entity, { ...filter, ...extraQuery }, options);
-  }
-}
+var DOOR_STATUS_LIST = [...DOOR_STATUSES];
+var NON_DOOR_SOURCE_LIST = [...NON_DOOR_SOURCES];
+var DOOR_LOG_QUERY = {
+  parsed_status: { $in: DOOR_STATUS_LIST },
+  counts_as_knock: { $ne: false },
+  source: { $nin: NON_DOOR_SOURCE_LIST }
+};
 // Only what team activity reads. Full SavedRoute rows carry each route's saved
 // road path (~120 KB a route), and full log rows carry addresses, notes and
 // photo links; reading them whole made this ~270 MB for a 15-rep company.
@@ -427,8 +436,19 @@ var TEAM_ACTIVITY_LOG_FIELDS = [
   "raw_input_text"
 ];
 var LOG_TENANT_FIELDS = ["id", "manager_id"];
+var LEGACY_SCOPE_FIELDS = [
+  "id",
+  "manager_id",
+  "route_id",
+  "logged_by_user_id",
+  "rep_id",
+  "actor_user_id",
+  "created_by_id",
+  "created_by"
+];
+var LEGACY_PROBE_LIMIT = 500;
 var LOG_ID_BATCH = 100;
-async function mapWithConcurrency(values, fn, concurrency = 6) {
+async function mapWithConcurrency(values, fn, concurrency = 3) {
   let next = 0;
   const results = [];
   await Promise.all(Array.from({ length: Math.min(values.length, concurrency) }, async () => {
@@ -438,6 +458,77 @@ async function mapWithConcurrency(values, fn, concurrency = 6) {
     }
   }));
   return results;
+}
+async function loadTenantDoorLogs(entity, managerId, dateQuery) {
+  try {
+    return await loadPages(
+      entity,
+      { manager_id: managerId, ...DOOR_LOG_QUERY, ...dateQuery },
+      { fields: TEAM_ACTIVITY_LOG_FIELDS, countTotal: true }
+    );
+  } catch (error) {
+    const status = Number(error?.status || error?.response?.status || 0);
+    if (status !== 400) throw error;
+    return loadPages(
+      entity,
+      { manager_id: managerId, ...dateQuery },
+      { fields: TEAM_ACTIVITY_LOG_FIELDS, countTotal: true }
+    );
+  }
+}
+// Legacy tenant-less logs (missing/null/empty manager_id) are rare historical
+// rows. Probing them once with two small indexed queries avoids firing 5-9
+// unindexed $or full-collection scans on created_by/created_by_id on every Team
+// load. If a deployment ever has >= 500 tenant-less logs, this falls back to
+// scoped per-identity/per-route legacy reads.
+async function probeLegacyInteractionLogs(entity, extraQuery) {
+  const runPair = async (queryExtra) => {
+    const [nullOrEmptyRaw, missingRaw] = await Promise.all([
+      entity.filter({ manager_id: { $in: [null, ""] }, ...queryExtra }, "-created_date", LEGACY_PROBE_LIMIT, 0, LEGACY_SCOPE_FIELDS),
+      entity.filter({ manager_id: { $exists: false }, ...queryExtra }, "-created_date", LEGACY_PROBE_LIMIT, 0, LEGACY_SCOPE_FIELDS)
+    ]);
+    const nullOrEmpty = asArray(nullOrEmptyRaw);
+    const missing = asArray(missingRaw);
+    if (!Array.isArray(nullOrEmpty) || !Array.isArray(missing)) return { complete: false, rows: [] };
+    if (nullOrEmpty.length >= LEGACY_PROBE_LIMIT || missing.length >= LEGACY_PROBE_LIMIT) {
+      return { complete: false, rows: [] };
+    }
+    const byId = /* @__PURE__ */ new Map();
+    for (const row of [...nullOrEmpty, ...missing]) {
+      const id = identifier3(row?.id);
+      if (!id || identifier3(row?.manager_id)) continue;
+      byId.set(id, row);
+    }
+    return { complete: true, rows: [...byId.values()] };
+  };
+  try {
+    return await runPair({ ...DOOR_LOG_QUERY, ...extraQuery });
+  } catch (error) {
+    const status = Number(error?.status || error?.response?.status || 0);
+    if (status !== 400) throw error;
+    try {
+      return await runPair(extraQuery);
+    } catch (fallbackError) {
+      const fallbackStatus = Number(fallbackError?.status || fallbackError?.response?.status || 0);
+      if (fallbackStatus === 400) return { complete: false, rows: [] };
+      throw fallbackError;
+    }
+  }
+}
+async function loadLegacyPages(entity, filter, extraQuery, options) {
+  try {
+    const [nullOrEmpty, missing] = await Promise.all([
+      loadPages(entity, { ...filter, manager_id: { $in: [null, ""] }, ...extraQuery }, options),
+      loadPages(entity, { ...filter, manager_id: { $exists: false }, ...extraQuery }, options)
+    ]);
+    const byId = /* @__PURE__ */ new Map();
+    for (const row of [...nullOrEmpty, ...missing]) if (row?.id) byId.set(String(row.id), row);
+    return [...byId.values()];
+  } catch (error) {
+    const status = Number(error?.status || error?.response?.status || 0);
+    if (status !== 400) throw error;
+    return loadPages(entity, { ...filter, ...extraQuery }, options);
+  }
 }
 function managerProfile(manager) {
   return {
@@ -473,82 +564,106 @@ async function loadTeamActivityContext(base44, { period = "all", now = /* @__PUR
       $gte: new Date(new Date(now).getTime() - (days + 2) * 864e5).toISOString()
     }
   } : {};
-  // Start the tenant log read immediately alongside the roster and route ids.
-  // Legacy fallback reads only need roster + route ids, so they start as soon
-  // as those finish and run in parallel with any remaining tenant log pages.
-  const tenantRowsPromise = loadPages(
-    service.InteractionLog,
-    { manager_id: managerId, ...dateQuery },
-    { fields: TEAM_ACTIVITY_LOG_FIELDS }
-  );
-  const routePromises = [
-    loadPages(service.SavedRoute, { manager_id: managerId }, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS }),
-    ...manager.email ? [loadLegacyPages(service.SavedRoute, { created_by: manager.email }, managerId, {}, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS })] : []
-  ];
-  const [rosterRows, routeGroups] = await Promise.all([
-    loadAllTeamRows(service.TeamMember, { manager_id: managerId }, { pageSize: 500 }),
-    Promise.all(routePromises)
-  ]);
+  // Start the tenant door-log read and the lightweight legacy probe immediately
+  // alongside the roster so Wave 0 stays well within the Worker's 6-connection
+  // budget and skips SavedRoute + per-identity scans when no legacy rows apply.
+  const tenantRowsPromise = loadTenantDoorLogs(service.InteractionLog, managerId, dateQuery);
+  tenantRowsPromise.catch(() => {});
+  const legacyProbePromise = probeLegacyInteractionLogs(service.InteractionLog, dateQuery);
+  legacyProbePromise.catch(() => {});
+  const rosterPromise = context.prefetchedMembersPromise || loadAllTeamRows(service.TeamMember, { manager_id: managerId }, { pageSize: 500 });
+  const [rosterRows, legacyProbe] = await Promise.all([rosterPromise, legacyProbePromise]);
   const roster = rosterRows.filter((member) => identifier3(member.manager_id) === managerId);
   const members = buildTeamRoster(roster, manager, context.actor.id).map((member) => ({
     ...member,
     activity_member_ids: roster.filter((row) => row.user_id && identifier3(row.user_id) === identifier3(member.user_id)).map((row) => identifier3(row.id))
   }));
   const ownedRouteIds = /* @__PURE__ */ new Set();
-  for (const group of routeGroups) for (const route of group) {
-    const tenant = identifier3(route.manager_id);
-    if (tenant === managerId || !tenant && normalized5(route.created_by) === normalized5(manager.email)) ownedRouteIds.add(identifier3(route.id));
+  const missingIds = /* @__PURE__ */ new Set();
+  let tenantRows;
+  if (legacyProbe.complete) {
+    const legacyRouteIds = [...new Set(legacyProbe.rows.map((row) => identifier3(row.route_id)).filter(Boolean))];
+    const routeBatches = [];
+    for (let offset = 0; offset < legacyRouteIds.length; offset += LOG_ID_BATCH) {
+      routeBatches.push(legacyRouteIds.slice(offset, offset + LOG_ID_BATCH));
+    }
+    const [resolvedTenantRows, routeGroups] = await Promise.all([
+      tenantRowsPromise,
+      routeBatches.length
+        ? mapWithConcurrency(routeBatches, (batch) => loadPages(service.SavedRoute, { id: { $in: batch } }, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS }))
+        : Promise.resolve([])
+    ]);
+    tenantRows = resolvedTenantRows;
+    for (const group of routeGroups) for (const route of group) {
+      const tenant = identifier3(route.manager_id);
+      if (tenant === managerId || !tenant && normalized5(route.created_by) === normalized5(manager.email)) ownedRouteIds.add(identifier3(route.id));
+    }
+    const scopedLegacyScope = { managerId, managerEmail: manager.email || "", ownedRouteIds };
+    const memberIndex = buildTeamActivityIndex(members);
+    for (const row of legacyProbe.rows) {
+      const id = identifier3(row.id);
+      const tenant = identifier3(row.manager_id);
+      if (id && !tenant && isTeamActivityScopeLog(row, scopedLegacyScope, memberIndex)) missingIds.add(id);
+    }
+  } else {
+    const routePromises = [
+      loadPages(service.SavedRoute, { manager_id: managerId }, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS }),
+      ...manager.email ? [loadLegacyPages(service.SavedRoute, { created_by: manager.email }, {}, { pageSize: 500, fields: ROUTE_SCOPE_FIELDS })] : []
+    ];
+    const routeGroups = await Promise.all(routePromises);
+    for (const group of routeGroups) for (const route of group) {
+      const tenant = identifier3(route.manager_id);
+      if (tenant === managerId || !tenant && normalized5(route.created_by) === normalized5(manager.email)) ownedRouteIds.add(identifier3(route.id));
+    }
+    const identities = {
+      logged_by_user_id: /* @__PURE__ */ new Set(),
+      created_by_id: /* @__PURE__ */ new Set(),
+      rep_id: /* @__PURE__ */ new Set(),
+      created_by: /* @__PURE__ */ new Set(),
+      route_id: ownedRouteIds
+    };
+    for (const member of members) {
+      const userId = identifier3(member.user_id || (member.isTeamManager ? managerId : ""));
+      for (const field of ["logged_by_user_id", "created_by_id"]) if (userId) identities[field].add(userId);
+      for (const id of [member.id, userId, ...member.activity_member_ids || []]) if (id) identities.rep_id.add(identifier3(id));
+      for (const email of [identifier3(member.email), normalized5(member.email)]) if (email) identities.created_by.add(email);
+    }
+    const filters = [];
+    for (const [field, values] of Object.entries(identities)) {
+      const items = [...values];
+      for (let offset = 0; offset < items.length; offset += 100) filters.push({ [field]: { $in: items.slice(offset, offset + 100) } });
+    }
+    const [resolvedTenantRows, fallbackGroups] = await Promise.all([
+      tenantRowsPromise,
+      mapWithConcurrency(filters, (filter) => loadLegacyPages(
+        service.InteractionLog,
+        filter,
+        dateQuery,
+        { fields: LOG_TENANT_FIELDS }
+      ))
+    ]);
+    tenantRows = resolvedTenantRows;
+    for (const group of fallbackGroups) for (const row of group) {
+      const id = identifier3(row.id);
+      const tenant = identifier3(row.manager_id);
+      if (id && (!tenant || tenant === managerId)) missingIds.add(id);
+    }
   }
-  const identities = {
-    logged_by_user_id: /* @__PURE__ */ new Set(),
-    created_by_id: /* @__PURE__ */ new Set(),
-    rep_id: /* @__PURE__ */ new Set(),
-    created_by: /* @__PURE__ */ new Set(),
-    route_id: ownedRouteIds
-  };
-  for (const member of members) {
-    const userId = identifier3(member.user_id || (member.isTeamManager ? managerId : ""));
-    for (const field of ["logged_by_user_id", "created_by_id"]) if (userId) identities[field].add(userId);
-    for (const id of [member.id, userId, ...member.activity_member_ids || []]) if (id) identities.rep_id.add(identifier3(id));
-    for (const email of [identifier3(member.email), normalized5(member.email)]) if (email) identities.created_by.add(email);
-  }
-  const filters = [];
-  for (const [field, values] of Object.entries(identities)) {
-    const items = [...values];
-    for (let offset = 0; offset < items.length; offset += 100) filters.push({ [field]: { $in: items.slice(offset, offset + 100) } });
-  }
-  // The identity and route reads only exist for older logs with no manager_id.
-  // Explicitly matching missing/null/empty manager_id skips all modern rows
-  // already covered by tenantRows and runs in parallel with tenantRowsPromise.
-  const [tenantRows, fallbackGroups] = await Promise.all([
-    tenantRowsPromise,
-    mapWithConcurrency(filters, (filter) => loadLegacyPages(
-      service.InteractionLog,
-      filter,
-      managerId,
-      dateQuery,
-      { fields: LOG_TENANT_FIELDS }
-    ))
-  ]);
   const unique = /* @__PURE__ */ new Map();
   for (const log of tenantRows) {
     const tenant = identifier3(log.manager_id);
     if (!tenant || tenant === managerId) unique.set(identifier3(log.id), log);
   }
-  const missingIds = /* @__PURE__ */ new Set();
-  for (const group of fallbackGroups) for (const row of group) {
-    const id = identifier3(row.id);
-    const tenant = identifier3(row.manager_id);
-    if (id && !unique.has(id) && (!tenant || tenant === managerId)) missingIds.add(id);
-  }
+  const ids = [...missingIds].filter((id) => !unique.has(id));
   const idBatches = [];
-  const ids = [...missingIds];
   for (let offset = 0; offset < ids.length; offset += LOG_ID_BATCH) idBatches.push(ids.slice(offset, offset + LOG_ID_BATCH));
-  const missingGroups = await mapWithConcurrency(idBatches, (batch) => loadPages(
-    service.InteractionLog,
-    { id: { $in: batch } },
-    { fields: TEAM_ACTIVITY_LOG_FIELDS }
-  ));
+  const missingGroups = idBatches.length
+    ? await mapWithConcurrency(idBatches, (batch) => loadPages(
+      service.InteractionLog,
+      { id: { $in: batch } },
+      { fields: TEAM_ACTIVITY_LOG_FIELDS }
+    ))
+    : [];
   for (const group of missingGroups) for (const log of group) {
     const tenant = identifier3(log.manager_id);
     if (!tenant || tenant === managerId) unique.set(identifier3(log.id), log);
