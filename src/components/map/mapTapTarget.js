@@ -13,6 +13,5 @@ export function tapRadius(marker) {
 }
 
 export function isWithinTapTarget(marker, point) {
-    if (marker?._declutterSkipped) return false;
     return point.distanceTo(marker._point) <= tapRadius(marker);
 }

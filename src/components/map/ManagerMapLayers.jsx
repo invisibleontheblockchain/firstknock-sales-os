@@ -8,7 +8,7 @@ import { getCompletedPinColor } from '@/components/routes/routeRerunUtils';
 import { isSoldDateInCustomOwnershipRange, normalizeOwnershipRangeDays } from '@/components/logic/soldDateRange';
 import { resolvePinSize, zoomAdjustedPinSize } from './densePinSize';
 import { buildPinStyle, pinKey, pinPropertyStyleKey, pinStyleContextKey } from './pinStyle';
-import { applySavedRouteZoom, buildSavedRouteGroup, savedRouteStyleKey } from './savedRouteLayer';
+import { buildSavedRouteGroup, savedRouteStyleKey } from './savedRouteLayer';
 import { createLabelCanvas } from './labelCanvas';
 import { reconcileMapPins } from './reconcileMapPins';
 import { outcomeColor } from '@/components/logic/outcomeStatus';
@@ -126,8 +126,8 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
                 key: `${pinKey(p)}:${idx}`, point, payload: { ...p, route_position: stopNumber },
                 style: {
                     radius: emphasized ? dotSize + 1.5 : dotSize, fillColor: color, fillOpacity: 1,
-                    color: approximate ? APPROXIMATE_ACCESS_COLOR : '#09090b',
-                    weight: approximate ? (wideView ? 1.5 : 2.5) : emphasized ? 1.4 : wideView ? 0.75 : 1.05,
+                    color: approximate ? APPROXIMATE_ACCESS_COLOR : '#fff',
+                    weight: approximate ? (wideView ? 1.5 : 2.5) : emphasized ? 1.5 : wideView ? 0.4 : 1,
                     stopLabel: showLabel ? { text: stopNumber, color: hasDecision ? outcomeColor(status) : 'rgba(255,255,255,0.9)',
                         size: sold ? Math.max(11, numberFontSize) : numberFontSize, weight: sold ? 800 : 600, offsetY: -5 } : null,
                 },
@@ -156,8 +156,8 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
             return;
         }
         const points = routeLinePoints.map(p => [Number(p.lat), Number(p.lng)]);
-        const style = { color: getRouteColor(activeRoute, activeRoute?.route_number || 1), weight: 2.7,
-            opacity: Math.max(0.8, mapSettings.lineOpacity || 0), dashArray: lineDashArray || '4,6', interactive: false };
+        const style = { color: getRouteColor(activeRoute, activeRoute?.route_number || 1), weight: 2.5,
+            opacity: Math.max(0.75, mapSettings.lineOpacity || 0), dashArray: lineDashArray || '4,6', interactive: false };
         if (!lineRef.current) {
             lineRef.current = L.polyline(points, style);
             group.addLayer(lineRef.current);
@@ -444,6 +444,8 @@ function SavedRoutesLayer({
     const containerRef = useRef(null);
     const cacheRef = useRef(new Map());
     const labelCanvas = useMemo(() => createLabelCanvas(L), [map]);
+    // Zoom band only — rebuilding these layers on every zoom step made zooming stutter.
+    const overviewOnly = zoomLevel < 8 && !decisionFilterActive;
 
     // Viewport culling. Routes mode used to draw every door, number label and
     // line of every saved route in the account at once, which is what spiked the
@@ -497,32 +499,27 @@ function SavedRoutesLayer({
         };
     }, [map]);
 
-    // Dot radii, borders, lines and route badges scale imperatively with zoom,
-    // so zooming in or out never rebuilds cached route groups.
-    const pinSizeRef = useRef(pinSize);
-    pinSizeRef.current = pinSize;
+    // Dot radius is applied to cached pins imperatively, so crossing a zoom band
+    // resizes them instead of rebuilding every route.
+    const dotSize = zoomAdjustedPinSize(pinSize, zoomLevel);
+    const dotSizeRef = useRef(dotSize);
 
-    const routeStyle = useMemo(() => ({
+    const styleKey = useMemo(() => savedRouteStyleKey({
         quickFilter, showRouteDetails, showRouteLines, decisionFilterActive,
+        overviewOnly,
         pinOpacity: mapSettings.pinOpacity, fillStyle: mapSettings.fillStyle,
         pinBorderColor: mapSettings.pinBorderColor, pinBorderWidth: mapSettings.pinBorderWidth,
         showLabels: mapSettings.showLabels, labelType: mapSettings.labelType,
         lineWidth: mapSettings.lineWidth, lineOpacity: mapSettings.lineOpacity, lineDashArray,
-    }), [quickFilter, showRouteDetails, showRouteLines, decisionFilterActive, mapSettings.pinOpacity,
+    }), [quickFilter, showRouteDetails, showRouteLines, decisionFilterActive, overviewOnly, mapSettings.pinOpacity,
         mapSettings.fillStyle, mapSettings.pinBorderColor, mapSettings.pinBorderWidth, mapSettings.showLabels,
         mapSettings.labelType, mapSettings.lineWidth, mapSettings.lineOpacity, lineDashArray]);
-    const styleRef = useRef(routeStyle);
-    styleRef.current = routeStyle;
-    const styleKey = useMemo(() => savedRouteStyleKey(routeStyle), [routeStyle]);
-
-    const getCurrentZoom = () => (typeof map?.getZoom === 'function' ? map.getZoom() : zoomLevel);
 
     useEffect(() => {
         if (!map || !viewBox) return;
         if (!containerRef.current) containerRef.current = L.layerGroup().addTo(map);
         const container = containerRef.current;
         const cache = cacheRef.current;
-        const activeZoom = getCurrentZoom();
 
         const inView = (p) => (
             Number(p.lat) >= viewBox.south && Number(p.lat) <= viewBox.north
@@ -579,21 +576,21 @@ function SavedRoutesLayer({
                         : null,
                     number: globalNumber,
                     color: repColor,
-                    style: routeStyle,
-                    pinSize: pinSizeRef.current,
-                    zoomLevel: activeZoom,
-                    getPinSize: () => pinSizeRef.current,
+                    style: {
+                        quickFilter, showRouteDetails, showRouteLines, decisionFilterActive,
+                        overviewOnly,
+                        pinOpacity: mapSettings.pinOpacity, fillStyle: mapSettings.fillStyle,
+                        pinBorderColor: mapSettings.pinBorderColor, pinBorderWidth: mapSettings.pinBorderWidth,
+                        showLabels: mapSettings.showLabels, labelType: mapSettings.labelType,
+                        lineWidth: mapSettings.lineWidth, lineOpacity: mapSettings.lineOpacity, lineDashArray,
+                    },
+                    dotSize: dotSizeRef.current,
                     onSelect: () => setActiveRoute({ ...route, route_number: globalNumber, display_color: repColor }),
                 });
                 entry = { ...built, signature, attached: false };
                 cache.set(route.id, entry);
             }
             if (!entry.attached) {
-                applySavedRouteZoom(entry, {
-                    zoomLevel: activeZoom,
-                    pinSize: pinSizeRef.current,
-                    style: routeStyle,
-                });
                 container.addLayer(entry.group);
                 entry.attached = true;
             }
@@ -606,43 +603,17 @@ function SavedRoutesLayer({
             container.removeLayer(entry.group);
             entry.attached = false;
         });
-    }, [map, viewBox, mode, activeRoute, hydratedSavedRoutes, analyzeZipFilter,
-        routeStatusView, styleKey, routeStyle, setActiveRoute,
-        allSavedRoutes, labelCanvas]);
+    }, [map, viewBox, mode, activeRoute, overviewOnly, hydratedSavedRoutes, analyzeZipFilter, quickFilter,
+        routeStatusView, showRouteDetails, showRouteLines, styleKey, mapSettings, lineDashArray, setActiveRoute,
+        allSavedRoutes, decisionFilterActive, labelCanvas]);
 
-    // Scale cached pins, route badges and lines in place when zoom or Dot Size changes.
-    const syncZoomRef = useRef(null);
-    syncZoomRef.current = ({ updateDoorPins = true } = {}) => {
-        const activeZoom = getCurrentZoom();
-        let needsCanvasRedraw = false;
+    // Zoom band change: resize the cached pins in place.
+    useEffect(() => {
+        dotSizeRef.current = dotSize;
         cacheRef.current.forEach(entry => {
-            if (applySavedRouteZoom(entry, {
-                zoomLevel: activeZoom,
-                pinSize: pinSizeRef.current,
-                style: styleRef.current,
-                updateDoorPins,
-            })) {
-                needsCanvasRedraw = true;
-            }
+            entry.doorPins.forEach(pin => pin.setRadius(pin.__sold ? dotSize + 2 : dotSize));
         });
-        if (needsCanvasRedraw && labelCanvas.renderer && typeof labelCanvas.renderer._redraw === 'function') {
-            labelCanvas.renderer._redrawBounds = null;
-            labelCanvas.renderer._redraw();
-        }
-    };
-
-    useEffect(() => {
-        syncZoomRef.current?.({ updateDoorPins: true });
-    }, [pinSize, zoomLevel, routeStyle, map, labelCanvas]);
-
-    useEffect(() => {
-        if (!map) return undefined;
-        // Door dots re-project with live zoomStyle inside Leaflet's own zoomend;
-        // sync route badges and connector lines here immediately without an extra canvas draw.
-        const onZoomEnd = () => syncZoomRef.current?.({ updateDoorPins: false });
-        map.on('zoomend', onZoomEnd);
-        return () => map.off('zoomend', onZoomEnd);
-    }, [map]);
+    }, [dotSize]);
 
     // Teardown on unmount only — dropping the container on every dependency
     // change is what would make the cache pointless.
