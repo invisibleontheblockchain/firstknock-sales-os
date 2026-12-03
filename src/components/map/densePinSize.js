@@ -37,12 +37,21 @@ export function resolvePinSize(pinSize) {
     return Math.min(size, DENSE_PIN_SIZE);
 }
 
-// Street-level zoom spreads the doors far apart, so a dense-mode 2px dot ends up
-// a speck lost against the imagery. The dot grows back as the crowding that made
-// it small disappears; wide views keep the small dot.
+// Dots scale smoothly with map zoom: shrinking into crisp compact dots as you
+// zoom out to city/state views so clusters stay clean and readable, and growing
+// back smoothly as you zoom in to street level so doors stand out on imagery.
+const PIN_ZOOM_REFERENCE = 15;
+const PIN_ZOOM_OUT_BASE = 1.09;
+const PIN_MIN_RADIUS = 1;
+
 export function zoomAdjustedPinSize(pinSize, zoomLevel) {
     const size = Number(pinSize) || 4;
-    const z = Number(zoomLevel) || 0;
-    const bump = z >= 19 ? 4 : z >= 18 ? 3 : z >= 17 ? 2 : z >= 16 ? 1 : 0;
-    return size + bump;
+    if (zoomLevel === null || zoomLevel === undefined || zoomLevel === '') return size;
+    const rawZ = Number(zoomLevel);
+    if (!Number.isFinite(rawZ)) return size;
+    const z = Math.min(20, Math.max(4, rawZ));
+    if (z <= PIN_ZOOM_REFERENCE) {
+        return Math.max(PIN_MIN_RADIUS, Number((size * (PIN_ZOOM_OUT_BASE ** (z - PIN_ZOOM_REFERENCE))).toFixed(2)));
+    }
+    return Number((size + (z - PIN_ZOOM_REFERENCE)).toFixed(2));
 }

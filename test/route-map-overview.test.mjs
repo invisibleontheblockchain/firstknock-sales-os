@@ -40,8 +40,11 @@ const workingArea = moduleAt('src/lib/accountWorkingArea.js', {
     '@/components/map/mapLayerVisibility.js': { isRenderableMapPoint },
     '@/components/logic/routeHydrationCore.js': core,
 });
+const densePinSize = moduleAt('src/components/map/densePinSize.js', {});
 const layer = moduleAt('src/components/map/savedRouteLayer.js', {
-    leaflet: { default: leaflet }, '@/components/logic/outcomeStatus': { outcomeColor: () => '#FFFFFF' },
+    leaflet: { default: leaflet },
+    '@/components/logic/outcomeStatus': { outcomeColor: () => '#FFFFFF' },
+    './densePinSize': densePinSize,
 });
 const routes = Array.from({ length: 17 }, (_, index) => ({
     id: `route-${index}`, status: 'ACTIVE', property_hashes: [`house-${index}`],
@@ -87,40 +90,74 @@ test('the camera follows the person: only their own moves are remembered, and no
     assert.match(toolbar, /"Show all routes"/, 'seeing every route is an explicit button');
 });
 
-test('wide zoom keeps all 17 saved route markers without drawing thousands of door details', () => {
+test('wide zoom renders compact route dots instead of overlapping #N rings, then reveals route badges when zoomed in', () => {
     groups.length = 0;
     const source = read('src/components/map/ManagerMapLayers.jsx');
     const ast = ts.createSourceFile('ManagerMapLayers.jsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
     const functionNode = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'SavedRoutesLayer');
     const effects = [];
+    const refs = [];
+    let refIndex = 0;
     let stateIndex = 0;
+    let currentZoom = 7;
+    const zoomListeners = [];
     const viewBox = { north: 40, south: 20, east: -70, west: -90 };
     const bounds = { getNorth: () => 40, getSouth: () => 20, getEast: () => -70, getWest: () => -90 };
-    const map = { getBounds: () => bounds, on() {}, off() {} };
+    const map = {
+        getBounds: () => bounds,
+        getZoom: () => currentZoom,
+        on(event, fn) { if (event === 'zoomend') zoomListeners.push(fn); },
+        off() {},
+    };
     const useMemo = fn => fn();
     const useEffect = fn => effects.push(fn);
+    const useRef = value => (refs[refIndex++] ||= { current: value });
     const sandbox = {
-        L: leaflet, useMap: () => map, useMemo, useEffect, useRef: value => ({ current: value }),
+        L: leaflet, useMap: () => map, useMemo, useEffect, useRef,
         React: { useState: () => [stateIndex++ === 0 ? viewBox : null, () => {}], useEffect },
         createLabelCanvas: () => ({ circleMarker: leaflet.circleMarker }),
-        zoomAdjustedPinSize: () => 2,
-        savedRouteStyleKey: layer.savedRouteStyleKey, buildSavedRouteGroup: layer.buildSavedRouteGroup,
+        zoomAdjustedPinSize: densePinSize.zoomAdjustedPinSize,
+        savedRouteStyleKey: layer.savedRouteStyleKey,
+        buildSavedRouteGroup: layer.buildSavedRouteGroup,
+        applySavedRouteZoom: layer.applySavedRouteZoom,
         isRenderableMapPoint, filterRoutesByStatus,
         getRouteColor: () => '#FFD700', getRouteLinePoints: (_route, properties) => properties,
         verifiedRouteSegments: () => [],
     };
     vm.createContext(sandbox);
     vm.runInContext(ts.transpileModule(functionNode.getText(ast), { compilerOptions: { module: ts.ModuleKind.None } }).outputText, sandbox);
-    sandbox.SavedRoutesLayer({ mode: 'analyze', zoomLevel: 7, hydratedSavedRoutes: routes, allSavedRoutes: routes,
-        analyzeZipFilter: 'all', quickFilter: 'all', showRouteDetails: true, showRouteLines: true,
-        routeStatusView: 'all', pinSize: 2, mapSettings: {}, setActiveRoute() {} });
-    effects.forEach(effect => effect());
+    const renderAt = (zoomLevel) => {
+        currentZoom = zoomLevel;
+        effects.length = 0;
+        refIndex = 0;
+        stateIndex = 0;
+        sandbox.SavedRoutesLayer({
+            mode: 'analyze', zoomLevel, hydratedSavedRoutes: routes, allSavedRoutes: routes,
+            analyzeZipFilter: 'all', quickFilter: 'all', showRouteDetails: true, showRouteLines: true,
+            routeStatusView: 'all', pinSize: 3, mapSettings: { pinBorderWidth: 0 }, setActiveRoute() {},
+        });
+        effects.forEach(effect => effect());
+    };
+
+    renderAt(7);
     const container = groups[0];
     assert.equal(container.layers.length, 17);
-    assert.ok(container.layers.every(group => group.layers.length === 2));
-    const routeMarkers = container.layers.flatMap(group => group.layers).filter(marker => marker.options.icon);
-    assert.equal(routeMarkers.length, 17);
-    assert.ok(routeMarkers.some(marker => marker.options.icon.html.includes('#17')));
+    // At zoom 7, each route shows its scaled door dot with no overlapping #N badge ring.
+    assert.ok(container.layers.every(group => group.layers.length === 1));
+    const wideBadges = container.layers.flatMap(group => group.layers).filter(marker => marker.options.icon);
+    assert.equal(wideBadges.length, 0);
+    const wideDotRadius = container.layers[0].layers[0].options.radius;
+    assert.ok(wideDotRadius < 2, `expected compact zoomed-out dot radius < 2, got ${wideDotRadius}`);
+
+    // Zooming in to city zoom reveals the #1-#17 badges and grows dots without rebuilding route groups.
+    const builtGroupsBeforeZoom = groups.length;
+    renderAt(12);
+    assert.equal(groups.length, builtGroupsBeforeZoom, 'zooming reuses cached route groups without rebuilding');
+    const closeBadges = container.layers.flatMap(group => group.layers).filter(marker => marker.options.icon);
+    assert.equal(closeBadges.length, 17);
+    assert.ok(closeBadges.some(marker => marker.options.icon.html.includes('#17')));
+    const closeDotRadius = container.layers[0].layers.find(l => !l.options.icon && l.options.zoomStyle).options.radius;
+    assert.ok(closeDotRadius > wideDotRadius, `expected dot radius to grow on zoom in (${wideDotRadius} -> ${closeDotRadius})`);
 });
 
 test('Home places the camera once, only when the working area is known, and never after the person moves the map', () => {
