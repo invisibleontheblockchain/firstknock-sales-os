@@ -8,7 +8,7 @@ function compileFunction(name, client) {
   let handler;
   const source = fs.readFileSync(new URL(`../base44/functions/${name}/entry.ts`, import.meta.url), 'utf8');
   const code = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
   }).outputText.replace(/^import .*;\s*$/gm, '');
   vm.runInNewContext(code, {
     createClientFromRequest: () => client,
@@ -30,7 +30,12 @@ function matchesMongo(row, query) {
     if (field === '$or' && Array.isArray(cond)) return cond.some((branch) => matchesMongo(row, branch));
     if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
       if ('$exists' in cond && (row[field] !== undefined) !== Boolean(cond.$exists)) return false;
-      if (Array.isArray(cond.$in) && !cond.$in.includes(row[field])) return false;
+      if (Array.isArray(cond.$in)) {
+        const val = row[field];
+        const hit = cond.$in.includes(val) || (val === undefined && cond.$in.includes(null));
+        if (!hit) return false;
+      }
+      if (Array.isArray(cond.$nin) && cond.$nin.includes(row[field])) return false;
       if ('$ne' in cond && row[field] === cond.$ne) return false;
       if ('$gte' in cond && !(row[field] >= cond.$gte)) return false;
       if ('$lte' in cond && !(row[field] <= cond.$lte)) return false;
@@ -40,7 +45,7 @@ function matchesMongo(row, query) {
   });
 }
 
-test('getTeamMetrics and getTeamLeaderboard use explicit $or for missing/null/empty manager_id and skip all modern and foreign rows', async () => {
+test('getTeamMetrics and getTeamLeaderboard avoid $or full scans, filter non-door logs server-side, and still count legacy missing/null/empty rows', async () => {
   const manager = { id: 'mgr-1', app_role: 'manager', full_name: 'Kevin', email: 'kevin@example.com' };
   const members = Array.from({ length: 15 }, (_, i) => ({
     id: `tm-${i}`, user_id: `rep-${i}`, manager_id: manager.id, name: `Rep ${i}`,
@@ -60,6 +65,15 @@ test('getTeamMetrics and getTeamLeaderboard use explicit $or for missing/null/em
     created_date: nowIso,
     parsed_status: i % 10 === 0 ? 'SOLD' : 'NO_ANSWER',
     sale_amount: i % 10 === 0 ? 100 : 0,
+  }));
+  const nonDoorLogs = Array.from({ length: 200 }, (_, i) => ({
+    id: `note-${i}`,
+    manager_id: manager.id,
+    logged_by_user_id: `rep-${i % 15}`,
+    created_date: nowIso,
+    parsed_status: i % 2 === 0 ? 'ELIGIBLE' : 'NO_ANSWER',
+    source: i % 2 === 0 ? 'house_note' : 'workflow_transition',
+    counts_as_knock: false,
   }));
   const foreignLog = {
     id: 'foreign-1',
@@ -95,28 +109,42 @@ test('getTeamMetrics and getTeamLeaderboard use explicit $or for missing/null/em
     created_date: nowIso,
     parsed_status: 'CALLBACK',
   };
-  const allLogs = [...modernLogs, foreignLog, legacyMissing, legacyNull, legacyEmpty];
+  const foreignLegacy = {
+    id: 'legacy-foreign',
+    manager_id: null,
+    rep_id: 'other-rep',
+    created_by: 'other@other.com',
+    route_id: 'other-route',
+    created_date: nowIso,
+    parsed_status: 'SOLD',
+  };
+  const allLogs = [...modernLogs, ...nonDoorLogs, foreignLog, legacyMissing, legacyNull, legacyEmpty, foreignLegacy];
 
   for (const [fnName, body] of [
     ['getTeamMetrics', { active_team_code: 'all', time_zone: 'UTC' }],
     ['getTeamLeaderboard', { period: 'today', time_zone: 'UTC' }],
   ]) {
-    let fallbackRowsReturned = 0;
-    let sawExplicitOr = false;
+    let sawOrQuery = false;
+    let routeFilterQueries = [];
+    let tenantRowsReturned = 0;
     const client = {
       auth: { me: async () => manager },
       asServiceRole: {
         entities: {
           User: { get: async (id) => (id === manager.id ? manager : null) },
           TeamMember: { filter: async (q) => members.filter((r) => matchesMongo(r, q)) },
-          SavedRoute: { filter: async (q, _s, limit = 500, skip = 0) => routes.filter((r) => matchesMongo(r, q)).slice(skip, skip + limit) },
+          SavedRoute: {
+            filter: async (q, _s, limit = 500, skip = 0) => {
+              routeFilterQueries.push(q);
+              return routes.filter((r) => matchesMongo(r, q)).slice(skip, skip + limit);
+            },
+          },
           InteractionLog: {
+            count: async (q) => allLogs.filter((r) => matchesMongo(r, q)).length,
             filter: async (q, _s, limit = 5000, skip = 0, fields) => {
+              if (Array.isArray(q.$or)) sawOrQuery = true;
               const matched = allLogs.filter((r) => matchesMongo(r, q)).slice(skip, skip + limit);
-              if (Array.isArray(q.$or)) {
-                sawExplicitOr = true;
-                fallbackRowsReturned += matched.length;
-              }
+              if (q.manager_id === manager.id) tenantRowsReturned += matched.length;
               return matched.map((r) => (fields ? Object.fromEntries(fields.filter((f) => r[f] !== undefined).map((f) => [f, r[f]])) : r));
             },
           },
@@ -126,10 +154,11 @@ test('getTeamMetrics and getTeamLeaderboard use explicit $or for missing/null/em
 
     const result = await compileFunction(fnName, client)(body);
     assert.equal(result.status, 200, JSON.stringify(result.data));
-    assert.equal(sawExplicitOr, true, `${fnName} must use explicit $or for missing/null/empty manager_id`);
-    // All 600 modern rows and the foreign-company row were skipped; only the 3
-    // tenant-less legacy rows matched across the fallback filters.
-    assert.ok(fallbackRowsReturned < 15, `${fnName} scanned ${fallbackRowsReturned} fallback rows instead of skipping modern rows`);
+    assert.equal(sawOrQuery, false, `${fnName} must not issue slow unindexed $or full-collection scans`);
+    assert.equal(tenantRowsReturned, 600, `${fnName} should exclude the 200 non-door logs server-side`);
+    // Only the specific route IDs referenced by legacy logs are fetched, not all 120 routes.
+    assert.equal(routeFilterQueries.length, 1);
+    assert.ok(Array.isArray(routeFilterQueries[0].id?.$in), 'legacy route lookup should target only legacy route IDs');
     const totals = fnName === 'getTeamMetrics'
       ? result.data.all_time.totals
       : result.data.rows.reduce((acc, row) => ({
@@ -137,13 +166,13 @@ test('getTeamMetrics and getTeamLeaderboard use explicit $or for missing/null/em
         knocks: acc.knocks + row.metrics.knocks,
         callbacks: acc.callbacks + row.metrics.callbacks,
       }), { sales: 0, knocks: 0, callbacks: 0 });
-    assert.equal(totals.sales, 60);
+    assert.equal(totals.sales, 60, 'foreign legacy sale must never be counted');
     assert.equal(totals.callbacks, 3);
     assert.equal(totals.knocks, 603);
   }
 });
 
-test('getTeamMetrics paginates multi-page tenant logs in parallel waves and overlaps legacy fallbacks', async () => {
+test('getTeamMetrics uses count-aware parallel waves (no wasted deep skips) and skips SavedRoute when no legacy rows exist', async () => {
   const manager = { id: 'mgr-1', app_role: 'manager', is_owner: true, full_name: 'Owner', email: 'owner@example.com' };
   const member = { id: 'tm-0', user_id: 'rep-0', manager_id: manager.id, name: 'Rep', email: 'rep@example.com', role: 'rep', status: 'active' };
   const nowIso = new Date(Date.now() - 60_000).toISOString();
@@ -158,24 +187,26 @@ test('getTeamMetrics paginates multi-page tenant logs in parallel waves and over
 
   let inFlightTenantPages = 0;
   let maxConcurrentTenantPages = 0;
-  let fallbackStartedWhileTenantInFlight = false;
+  let tenantSkips = [];
+  let routeReads = 0;
   const client = {
     auth: { me: async () => manager },
     asServiceRole: {
       entities: {
         User: { get: async (id) => (id === manager.id ? manager : null) },
         TeamMember: { filter: async () => [member] },
-        SavedRoute: { filter: async () => [] },
+        SavedRoute: { filter: async () => { routeReads += 1; return []; } },
         InteractionLog: {
+          count: async (q) => logs.filter((r) => matchesMongo(r, q)).length,
           filter: async (q, _s, limit = 5000, skip = 0) => {
             if (q.manager_id === manager.id) {
+              tenantSkips.push(skip);
               inFlightTenantPages += 1;
               maxConcurrentTenantPages = Math.max(maxConcurrentTenantPages, inFlightTenantPages);
               await new Promise((resolve) => setTimeout(resolve, 15));
               inFlightTenantPages -= 1;
               return logs.slice(skip, skip + limit);
             }
-            if (inFlightTenantPages > 0) fallbackStartedWhileTenantInFlight = true;
             return [];
           },
         },
@@ -188,7 +219,53 @@ test('getTeamMetrics paginates multi-page tenant logs in parallel waves and over
   assert.equal(result.data.all_time.totals.knocks, total);
   assert.equal(result.data.all_time.totals.sales, 1);
   assert.ok(maxConcurrentTenantPages >= 2, `expected parallel page wave, saw max concurrency ${maxConcurrentTenantPages}`);
-  assert.equal(fallbackStartedWhileTenantInFlight, true, 'legacy fallback reads must overlap with tenant log pagination');
+  // Exact 3 pages (0, 5000, 10000) — zero wasted skip=15000 or skip=20000 scans!
+  assert.deepEqual(tenantSkips.sort((a, b) => a - b), [0, 5000, 10000]);
+  // Zero SavedRoute reads when no tenant-less legacy logs exist.
+  assert.equal(routeReads, 0);
+});
+
+test('getTeamMetrics falls back cleanly when global legacy probe hits its 500-row cap', async () => {
+  const manager = { id: 'mgr-1', app_role: 'manager', is_owner: true, full_name: 'Owner', email: 'owner@example.com' };
+  const member = { id: 'tm-0', user_id: 'rep-0', manager_id: manager.id, name: 'Rep', email: 'rep@example.com', role: 'rep', status: 'active' };
+  const nowIso = new Date(Date.now() - 60_000).toISOString();
+  const foreignLegacy = Array.from({ length: 500 }, (_, i) => ({
+    id: `other-legacy-${i}`,
+    manager_id: null,
+    rep_id: 'stranger',
+    created_date: nowIso,
+    parsed_status: 'NO_ANSWER',
+  }));
+  const ownLegacy = {
+    id: 'own-legacy',
+    manager_id: null,
+    rep_id: member.id,
+    route_id: 'route-own',
+    created_date: nowIso,
+    parsed_status: 'SOLD',
+    sale_amount: 250,
+  };
+  const allLogs = [...foreignLegacy, ownLegacy];
+
+  const client = {
+    auth: { me: async () => manager },
+    asServiceRole: {
+      entities: {
+        User: { get: async (id) => (id === manager.id ? manager : null) },
+        TeamMember: { filter: async () => [member] },
+        SavedRoute: { filter: async () => [{ id: 'route-own', manager_id: manager.id, created_by: manager.email }] },
+        InteractionLog: {
+          filter: async (q, _s, limit = 5000, skip = 0) => allLogs.filter((r) => matchesMongo(r, q)).slice(skip, skip + limit),
+        },
+      },
+    },
+  };
+
+  const result = await compileFunction('getTeamMetrics', client)({ active_team_code: 'all', time_zone: 'UTC' });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.all_time.totals.sales, 1);
+  assert.equal(result.data.all_time.totals.knocks, 1);
+  assert.equal(result.data.all_time.totals.revenue, 250);
 });
 
 test('getTeamRoster runs manager roster read in parallel with membership verification and preserves revocation safety', async () => {
@@ -229,7 +306,7 @@ test('getTeamRoster runs manager roster read in parallel with membership verific
   assert.equal(maxInFlight, 2, 'membership verification and own-roster read run in parallel');
 });
 
-test('AdminTeam avoids manager double route download, starts routes alongside roster, and Layout clears pin cache on logout', () => {
+test('AdminTeam avoids manager double route download, Layout clears pin cache on logout, and RepPerformanceDetail projects completed routes', () => {
   const adminTeam = fs.readFileSync(new URL('../src/pages/AdminTeam.jsx', import.meta.url), 'utf8');
   assert.match(adminTeam, /buildRepRouteScope\(user, canManageTeam \? EMPTY_MEMBERS : teamMembers\)/);
   assert.match(adminTeam, /enabled: !!managerId && \(canManageTeam \|\| !!teamRoster\) && needsRouteInventory/);
@@ -242,4 +319,7 @@ test('AdminTeam avoids manager double route download, starts routes alongside ro
   const prefetch = fs.readFileSync(new URL('../src/lib/startupPrefetch.js', import.meta.url), 'utf8');
   assert.match(prefetch, /readCachedRoutePins/);
   assert.match(prefetch, /queryKey:\s*\[\s*'savedRoutes'/);
+
+  const repDetail = fs.readFileSync(new URL('../src/components/team/RepPerformanceDetail.jsx', import.meta.url), 'utf8');
+  assert.match(repDetail, /SavedRoute\.filter\([\s\S]{0,180}\['id', 'name', 'updated_date', 'status', 'metrics', 'assigned_to'\]\)/);
 });
