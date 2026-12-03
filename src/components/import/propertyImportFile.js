@@ -11,21 +11,64 @@ function cellValue(cell) {
   return value;
 }
 
+const hasValue = value => value != null && String(value).trim() !== '';
+const HISTORY_OR_COVERAGE_HEADERS = ['status', 'parsedstatus', 'originalstatus', 'state', 'stateorprovince', 'county', 'countyname', 'addresshash', 'propertyid', 'mls'];
+
+// The cells a row actually has, by column number. Reading only these keeps a
+// sheet whose header row was pasted across all 16,384 columns fast.
+function rowCells(row) {
+  const cells = new Map();
+  row.eachCell({ includeEmpty: false }, (cell, colNumber) => cells.set(colNumber, cell));
+  return cells;
+}
+
+/**
+ * The header row's columns, left to right. A header that appears again (a
+ * header row copied across the sheet) keeps its first column; later copies get
+ * "Address (2)" style names so they can never replace the real column.
+ */
+function headerColumns(cells) {
+  const seen = new Map();
+  const columns = [];
+  for (const [colNumber, cell] of [...cells].sort(([a], [b]) => a - b)) {
+    const base = String(cellValue(cell) || '').trim();
+    if (!base) continue;
+    const count = (seen.get(base) || 0) + 1;
+    seen.set(base, count);
+    columns.push({ colNumber, header: count === 1 ? base : `${base} (${count})`, repeated: count > 1 });
+  }
+  return columns;
+}
+
 export function workbookToRows(workbook) {
   const rows = [];
   for (const sheet of workbook.worksheets.filter(sheet => sheet.state === 'visible')) {
-    let headers;
+    let columns;
+    const sheetRows = [];
     sheet.eachRow({ includeEmpty: false }, row => {
-      if (!headers) {
-        const values = row.values.slice(1).map((_, index) => String(cellValue(row.getCell(index + 1)) || '').trim());
-        const historyOrCoverageHeaders = ['status', 'parsedstatus', 'originalstatus', 'state', 'stateorprovince', 'county', 'countyname', 'addresshash', 'propertyid', 'mls'];
-        if (!hasPropertyColumns(values) && !values.some(header => historyOrCoverageHeaders.includes(String(header).toLowerCase().replace(/[^a-z0-9]/g, '')))) return;
-        headers = values;
+      const cells = rowCells(row);
+      if (!columns) {
+        const candidate = headerColumns(cells);
+        const headers = candidate.map(column => column.header);
+        if (!hasPropertyColumns(headers) && !headers.some(header => HISTORY_OR_COVERAGE_HEADERS.includes(header.toLowerCase().replace(/[^a-z0-9]/g, '')))) return;
+        columns = candidate;
         return;
       }
-      const entries = headers.flatMap((header, index) => header ? [[header, cellValue(row.getCell(index + 1))]] : []);
-      if (entries.some(([, value]) => value != null && String(value).trim())) rows.push(Object.fromEntries(entries));
+      const entries = columns.map(({ colNumber, header }) => {
+        const cell = cells.get(colNumber);
+        return [header, cell ? cellValue(cell) : null];
+      });
+      if (entries.some(([, value]) => hasValue(value))) sheetRows.push(Object.fromEntries(entries));
     });
+    // A repeated header with nothing under it is formatting, not data: drop it
+    // rather than carry thousands of empty fields into every imported house.
+    const emptyRepeats = (columns || [])
+      .filter(column => column.repeated && !sheetRows.some(row => hasValue(row[column.header])))
+      .map(column => column.header);
+    for (const row of sheetRows) {
+      for (const header of emptyRepeats) delete row[header];
+      rows.push(row);
+    }
   }
   if (!rows.length) throw new Error('No property rows found in the visible Excel sheets. Include an Address column.');
   return rows;

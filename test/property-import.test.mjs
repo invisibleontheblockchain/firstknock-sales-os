@@ -76,6 +76,58 @@ test('Excel reads title rows, multiple visible sheets, cached formulas and ignor
   assert.deepEqual(workbookToRows(history), [{ address_hash: 'legacy-stop', status: 'SOLD' }]);
 });
 
+// Flotilla's 12.03 files: the header row had been pasted across the whole
+// sheet (1,024 copies, out to column XEV). The last copy of "Address" was empty
+// and replaced the real column, so every upload failed with "No properties
+// could be located".
+test('a header row copied across the sheet still reads the real columns', async () => {
+  const headers = ['Husband Name', 'Wife Name', 'Last Name', 'Address', 'City', 'State', 'ZIP', 'County'];
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Sheet1');
+  for (let copy = 0; copy < 1024; copy += 1) {
+    headers.forEach((header, index) => { sheet.getRow(1).getCell(copy * 16 + index + 1).value = header; });
+  }
+  sheet.getRow(2).values = [null, 'April', 'Davis', '3103 E 23rd Ave', 'Tampa', 'FL', 33605, 'Hillsborough'];
+  sheet.getRow(3).values = [null, 'Occupant', null, '317 Main St', 'Tampa', 'FL', 33606, 'Hillsborough'];
+  const bytes = await workbook.xlsx.writeBuffer();
+
+  const started = Date.now();
+  const rows = await parsePropertyImportFile({ name: 'Clay.12.03.xlsx', arrayBuffer: async () => bytes });
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(rows.length, 2);
+  // Only the real columns: empty copies are not carried into every house.
+  assert.deepEqual(Object.keys(rows[0]), headers);
+  assert.equal(rows[0].Address, '3103 E 23rd Ave');
+  assert.equal(rows[1].ZIP, 33606);
+
+  let looked;
+  const prepared = await preparePropertyImport(rows, 'Clay.12.03.xlsx', {
+    geocodeBatch: async addresses => { looked = addresses; return locate(addresses); },
+  });
+  assert.deepEqual(looked.map(item => item.address), ['3103 E 23rd Ave', '317 Main St']);
+  assert.deepEqual(prepared.summary, { ready: 2, skipped: 0, duplicatesRemoved: 0 });
+  assert.deepEqual(Object.keys(prepared.properties[0].raw_metadata).filter(key => !['geocoding_source', 'county'].includes(key)), headers);
+});
+
+test('a repeated header that holds data keeps the first column and its own copy', async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Sheet1');
+  sheet.addRow(['Address', 'City', 'State', 'Zip', 'Address', 'Notes', 'Notes']);
+  sheet.addRow(['123 Main St', 'Tampa', 'FL', 33605, 'PO Box 9', 'gate code 1234', null]);
+  const bytes = await workbook.xlsx.writeBuffer();
+  const rows = await parsePropertyImportFile({ name: 'list.xlsx', arrayBuffer: async () => bytes });
+  assert.deepEqual(rows, [{ Address: '123 Main St', City: 'Tampa', State: 'FL', Zip: 33605, 'Address (2)': 'PO Box 9', Notes: 'gate code 1234' }]);
+  const prepared = await prepare(rows);
+  assert.equal(prepared.properties[0].address, '123 Main St');
+});
+
+test('an Address column that is empty on every row says so instead of blaming the addresses', async () => {
+  const blank = [sourceRow({ Address: null }), sourceRow({ Address: '  ' })];
+  await assert.rejects(prepare(blank, { geocodeBatch: () => assert.fail('nothing to look up') }), /Every row in Tampa\.xlsx has an empty Address column/);
+  // A real lookup miss keeps the original message.
+  await assert.rejects(prepare([sourceRow(), sourceRow({ Address: '' })], { geocodeBatch: async () => [{ reason: 'No match' }] }), /No properties could be located/);
+});
+
 test('CSV and wrapped JSON share the same property pipeline; malformed files fail', async () => {
   const csv = await parsePropertyImportFile({ name: 'LIST.CSV', text: async () => 'Address,City,State,Zip\n123 Main St,Tampa,FL,33605\n' });
   const json = await parsePropertyImportFile({ name: 'list.json', text: async () => JSON.stringify({ properties: [sourceRow()] }) });
