@@ -14,11 +14,11 @@ const ROUTE_HYDRATION_FIELDS = [
 ];
 const MAP_PROPERTY_FIELDS = [
     'id', 'address_hash', 'legacy_hash', 'full_address', 'house_number', 'street_name',
-    'subdivision_name', 'city', 'state', 'zip_code', 'lat', 'lng', 'owner_full_name',
-    'owner_occupied', 'corporate_owned', 'investor_owned', 'beds', 'baths', 'sqft',
-    'lot_size', 'year_built', 'price', 'sold_date', 'sale_type', 'property_type', 'mls_id',
+    'subdivision_name', 'city', 'state', 'zip_code', 'county', 'lat', 'lng', 'owner_full_name',
+    'owner_phone', 'owner_occupied', 'corporate_owned', 'investor_owned', 'beds', 'baths', 'sqft',
+    'lot_size', 'year_built', 'price', 'sold_date', 'sale_type', 'property_type', 'mls_id', 'url',
     'data_source', 'sale_confidence', 'original_status', 'route_active', 'status',
-    'recovery_limited', 'created_date', 'updated_date',
+    'next_eligible_date', 'raw_metadata', 'recovery_limited', 'created_date', 'updated_date',
 ];
 
 function projectRouteProperty(property, fieldsMode) {
@@ -506,13 +506,27 @@ async function loadImportedRouteCollection(base44, user, routeIds, fieldsMode = 
         const hashes = normalizedHashes(route.property_hashes);
         if (hashes.some(hash => hash.length > 256)) throw new HttpError(400, 'invalid_property_lookup', 'Invalid route property hash.');
         hashes.forEach(hash => allHashes.add(hash));
-        if (!groups.has(managerId)) groups.set(managerId, { route, hashes: new Set() });
-        hashes.forEach(hash => groups.get(managerId).hashes.add(hash));
+        const routeMetadata = route?.metadata || {};
+        const routeHasImportHint = ['csv_import', 'redfin_csv'].includes(routeMetadata.source)
+            || (Array.isArray(routeMetadata.imports) && routeMetadata.imports.length > 0)
+            || hashes.some(hash => hash.startsWith('import_'));
+        if (!groups.has(managerId)) groups.set(managerId, { route, hasImportHint: false, hashes: new Set() });
+        const group = groups.get(managerId);
+        if (routeHasImportHint) {
+            group.hasImportHint = true;
+            group.route = route;
+        }
+        hashes.forEach(hash => group.hashes.add(hash));
     }
     if (allHashes.size > 5000) throw new HttpError(400, 'invalid_property_lookup', 'A route collection accepts at most 5,000 homes.');
     const propertiesByManager = new Map();
     for (const [managerId, group] of groups) {
-        propertiesByManager.set(managerId, await loadWorkspaceServiceImports(base44, user, group.route, [...group.hashes]));
+        propertiesByManager.set(
+            managerId,
+            group.hasImportHint
+                ? await loadWorkspaceServiceImports(base44, user, group.route, [...group.hashes])
+                : new Map()
+        );
     }
 
     // If every route was satisfied by Base44 workspace imports, return without

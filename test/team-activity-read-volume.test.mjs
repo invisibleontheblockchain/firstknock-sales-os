@@ -30,11 +30,15 @@ const routes = [{ id: 'route-1', manager_id: manager.id, created_by: manager.ema
 
 function clientWithReadLog() {
     const reads = [];
-    const matches = (row, query) => Object.entries(query).every(([field, cond]) => (
-        cond && typeof cond === 'object' && !Array.isArray(cond)
-            ? (!cond.$in || cond.$in.includes(row[field]))
-            : row[field] === cond
-    ));
+    const matches = (row, query) => Object.entries(query).every(([field, cond]) => {
+        if (field === '$or' && Array.isArray(cond)) return cond.some((branch) => matches(row, branch));
+        if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
+            if ('$exists' in cond && (row[field] !== undefined) !== Boolean(cond.$exists)) return false;
+            if (cond.$in && !cond.$in.includes(row[field])) return false;
+            return true;
+        }
+        return row[field] === cond;
+    });
     const entity = (name, rows) => ({
         filter: async (query, sort, limit = 50, skip = 0, fields) => {
             reads.push({ entity: name, query, fields });

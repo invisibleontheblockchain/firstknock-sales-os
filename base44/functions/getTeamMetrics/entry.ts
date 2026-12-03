@@ -386,12 +386,18 @@ async function loadPages(entity, query, { pageSize = 5e3, maxPages = 100, fields
   }
   throw unavailable("There is too much activity to summarize. Choose a shorter period.");
 }
-// Legacy fallback reads only exist for rows missing manager_id. Excluding
-// rows already stamped with managerId avoids scanning the entire 40k modern
-// dataset ~5 times over, falling back only if an older runtime rejects $ne.
-async function loadLegacyPages(entity, filter, managerId, extraQuery, options) {
+// Legacy fallback reads only exist for rows missing manager_id. Explicitly
+// matching missing, null or empty manager_id (same pattern timeClock uses)
+// avoids scanning the entire 40k modern dataset ~5 times over and never depends
+// on how $ne treats absent fields, falling back if an older runtime rejects $or.
+var MISSING_MANAGER_OR = [
+  { manager_id: { $exists: false } },
+  { manager_id: null },
+  { manager_id: "" }
+];
+async function loadLegacyPages(entity, filter, _managerId, extraQuery, options) {
   try {
-    return await loadPages(entity, { ...filter, manager_id: { $ne: managerId }, ...extraQuery }, options);
+    return await loadPages(entity, { ...filter, $or: MISSING_MANAGER_OR, ...extraQuery }, options);
   } catch (error) {
     const status = Number(error?.status || error?.response?.status || 0);
     if (status !== 400) throw error;
@@ -512,8 +518,8 @@ async function loadTeamActivityContext(base44, { period = "all", now = /* @__PUR
     for (let offset = 0; offset < items.length; offset += 100) filters.push({ [field]: { $in: items.slice(offset, offset + 100) } });
   }
   // The identity and route reads only exist for older logs with no manager_id.
-  // Excluding manager_id: { $ne: managerId } skips all modern rows already
-  // covered by tenantRows and runs in parallel with tenantRowsPromise.
+  // Explicitly matching missing/null/empty manager_id skips all modern rows
+  // already covered by tenantRows and runs in parallel with tenantRowsPromise.
   const [tenantRows, fallbackGroups] = await Promise.all([
     tenantRowsPromise,
     mapWithConcurrency(filters, (filter) => loadLegacyPages(

@@ -16,16 +16,28 @@ function schemaFields(entity) {
 
 function strictEntity(entity, rows) {
     const fields = schemaFields(entity);
+    const validateQuery = (query) => {
+        for (const [field, value] of Object.entries(query)) {
+            if (field === '$or' && Array.isArray(value)) {
+                value.forEach(validateQuery);
+                continue;
+            }
+            if (!fields.has(field)) throw Object.assign(new Error(`Unknown field "${field}" in the filter`), { status: 400 });
+        }
+    };
+    const matchesQuery = (row, query) => Object.entries(query).every(([field, value]) => {
+        if (field === '$or' && Array.isArray(value)) return value.some(branch => matchesQuery(row, branch));
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+            if ('$exists' in value && (row[field] !== undefined) !== Boolean(value.$exists)) return false;
+            if (value.$in && !value.$in.includes(row[field])) return false;
+            return true;
+        }
+        return row[field] === value;
+    });
     return {
         filter: async (query, sort, limit = 50, skip = 0) => {
-            for (const field of Object.keys(query)) {
-                if (!fields.has(field)) throw Object.assign(new Error(`Unknown field "${field}" in the filter`), { status: 400 });
-            }
-            return rows.filter(row => Object.entries(query).every(([field, value]) => (
-                value && typeof value === 'object' && !Array.isArray(value)
-                    ? (!value.$in || value.$in.includes(row[field]))
-                    : row[field] === value
-            ))).slice(skip, skip + limit);
+            validateQuery(query);
+            return rows.filter(row => matchesQuery(row, query)).slice(skip, skip + limit);
         },
     };
 }

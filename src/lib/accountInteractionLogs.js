@@ -22,9 +22,9 @@ export function getAccountManagerIds(user) {
 }
 
 // Only the fields the map, route progress, dispatch recommendations and
-// client-side status derivation read. Omitting notes, addresses, homeowner
-// names, photo links and idempotency metadata cuts the map's startup log
-// payload dramatically so <ManagerMapLayers> unlocks much faster.
+// client-side status derivation read. Keep `description` so isHouseNoteLog's
+// fallback rule (!parsed_status && typeof description === 'string') still
+// recognizes legacy house notes saved without their source tag.
 export const ACCOUNT_INTERACTION_LOG_FIELDS = Object.freeze([
   'id',
   'address_hash',
@@ -39,6 +39,7 @@ export const ACCOUNT_INTERACTION_LOG_FIELDS = Object.freeze([
   'parsed_status',
   'counts_as_knock',
   'source',
+  'description',
   'workflow_action',
   'workflow_bucket',
   'sale_amount',
@@ -52,12 +53,20 @@ async function filterCreatedByFallback(email, managerIds, limit, fields) {
     return base44.entities.InteractionLog.filter({ created_by: email }, '-created_date', limit, 0, fields);
   }
   // Almost every modern row authored by this user is already covered by the
-  // manager_id read above. Exclude those tenant keys so we don't download up
-  // to 5,000 overlapping rows twice, falling back only if an older runtime
-  // rejects $nin.
+  // manager_id read above. Explicitly match missing/null/empty manager_id plus
+  // any foreign tenant key so older rows are never dropped regardless of how
+  // the backend handles null/missing fields under $nin.
   try {
     return await base44.entities.InteractionLog.filter(
-      { created_by: email, manager_id: { $nin: managerIds } },
+      {
+        created_by: email,
+        $or: [
+          { manager_id: { $exists: false } },
+          { manager_id: null },
+          { manager_id: '' },
+          { manager_id: { $nin: managerIds } },
+        ],
+      },
       '-created_date',
       limit,
       0,

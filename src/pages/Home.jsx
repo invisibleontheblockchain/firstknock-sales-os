@@ -11,7 +11,7 @@ import useAppointmentMapFocus from '@/hooks/useAppointmentMapFocus'; import Appo
 import { base44 } from '@/api/base44Client';
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { storage } from '@/lib/storage';
-import { readRetryDelay, retryRead, shouldRetryRead, withReadDeadline } from '@/lib/readRequest'; import localforage from 'localforage'; import { loadRunRouteList, readCachedRunRouteList } from '@/lib/runRouteList'; import { readCachedRoutePins, writeCachedRoutePins } from '@/lib/routeMapPinCache'; import useRemoveInteraction from '@/components/map/useRemoveInteraction';
+import { readRetryDelay, retryRead, shouldRetryRead, withReadDeadline } from '@/lib/readRequest'; import localforage from 'localforage'; import { loadRunRouteList, readCachedRunRouteList } from '@/lib/runRouteList'; import { readCachedRoutePins, routePinCacheSignature, writeCachedRoutePins } from '@/lib/routeMapPinCache'; import useRemoveInteraction from '@/components/map/useRemoveInteraction';
 
 import { toast } from "sonner";
 import { determineEffectiveStatus, isPointInPolygon } from '../components/logic/territoryLogic';
@@ -1543,15 +1543,29 @@ export default function Home() {
     }, [user?.email, savedRouteMapManifestKey]);
 
     // Persist complete hydrated route pins to IndexedDB so future opens paint
-    // routes almost instantaneously without re-querying Neon or Base44.
+    // routes almost instantaneously without re-querying Neon or Base44. Track
+    // written signatures per viewer so repeated renders only write new routes.
+    const persistedRoutePinSigsRef = useRef(new Map());
     useEffect(() => {
-        if (!user?.email) return;
-        const candidates = [
+        const viewer = String(user?.email || '').trim().toLowerCase();
+        if (!viewer) return;
+        const fresh = [];
+        const byId = new Map();
+        for (const route of [
             ...(Array.isArray(cachedHydratedSavedRoutes) ? cachedHydratedSavedRoutes : []),
             ...(Array.isArray(serverHydratedSavedRoutes) ? serverHydratedSavedRoutes : []),
-        ].filter(route => route?.id && hasCompleteRouteMapPoints(route));
-        if (candidates.length === 0) return;
-        writeCachedRoutePins(candidates, user.email, localforage).catch(() => {});
+        ]) {
+            if (route?.id && hasCompleteRouteMapPoints(route)) byId.set(route.id, route);
+        }
+        for (const route of byId.values()) {
+            const sig = routePinCacheSignature(route);
+            const key = `${viewer}:${route.id}`;
+            if (!sig || persistedRoutePinSigsRef.current.get(key) === sig) continue;
+            persistedRoutePinSigsRef.current.set(key, sig);
+            fresh.push(route);
+        }
+        if (fresh.length === 0) return;
+        writeCachedRoutePins(fresh, user.email, localforage).catch(() => {});
     }, [user?.email, cachedHydratedSavedRoutes, serverHydratedSavedRoutes]);
 
     // The notice can be closed. For incomplete routes it stays closed for those

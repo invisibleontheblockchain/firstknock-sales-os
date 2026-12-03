@@ -147,7 +147,14 @@ export default function AdminTeam() {
 
     const teamMembers = teamRoster?.members || EMPTY_MEMBERS;
     const repSeatCount = getRepSeatCount(teamMembers);
-    const routeScope = useMemo(() => buildRepRouteScope(user, teamMembers), [user, teamMembers]);
+    // Managers already read their entire workspace via manager_id (matching
+    // Home's buildRepRouteScope(user)). Keeping their scope independent of
+    // teamMembers avoids a second route download when a manager also has their
+    // own TeamMember row and the roster resolves.
+    const routeScope = useMemo(
+        () => buildRepRouteScope(user, canManageTeam ? EMPTY_MEMBERS : teamMembers),
+        [user, canManageTeam, teamMembers]
+    );
 
     const needsRouteInventory = ['analytics', 'roster', 'logistics'].includes(activeTab);
     const savedRoutesCacheKey = useMemo(() => [
