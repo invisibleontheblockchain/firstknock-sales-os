@@ -4,6 +4,33 @@ import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 const LEGACY_CANONICAL_RECOVERY_CUTOFF = Date.parse('2026-07-24T01:52:18.000Z');
 const ROUTE_HYDRATION_VERSION = '2026-10-14-batched-map-imports';
+// Only the fields route hydration checks for auth, manifest order, imports and
+// Precision puller verification. Omitting metadata.road_geometry_segments avoids
+// transferring ~300 KB of driving paths per route in bulk collections.
+const ROUTE_HYDRATION_FIELDS = [
+    'id', 'manager_id', 'created_by', 'assigned_to', 'property_hashes',
+    'created_date', 'updated_date',
+    'metadata.source', 'metadata.imports', 'metadata.precision_area.job_id',
+];
+const MAP_PROPERTY_FIELDS = [
+    'id', 'address_hash', 'legacy_hash', 'full_address', 'house_number', 'street_name',
+    'subdivision_name', 'city', 'state', 'zip_code', 'lat', 'lng', 'owner_full_name',
+    'owner_occupied', 'corporate_owned', 'investor_owned', 'beds', 'baths', 'sqft',
+    'lot_size', 'year_built', 'price', 'sold_date', 'sale_type', 'property_type', 'mls_id',
+    'data_source', 'sale_confidence', 'original_status', 'route_active', 'status',
+    'recovery_limited', 'created_date', 'updated_date',
+];
+
+function projectRouteProperty(property, fieldsMode) {
+    if (fieldsMode !== 'map' || !property || typeof property !== 'object') return property;
+    const slim = {};
+    for (const field of MAP_PROPERTY_FIELDS) {
+        if (property[field] !== undefined && property[field] !== null) {
+            slim[field] = property[field];
+        }
+    }
+    return slim;
+}
 
 class HttpError extends Error {
     constructor(status, code, message) {
@@ -381,7 +408,66 @@ async function loadWorkspaceServiceImports(base44, user, route, hashes) {
     return byHash;
 }
 
-async function loadImportedRouteCollection(base44, user, routeIds) {
+async function queryWorkspaceNeonProperties(sql, workspaceEmail, hashes, limit) {
+    return sql`
+        SELECT DISTINCT ON (p.id)
+            p.id,
+            p.address_hash,
+            p.legacy_hash,
+            p.full_address,
+            p.house_number,
+            p.street_name,
+            p.city,
+            p.state,
+            p.zip_code,
+            p.lat,
+            p.lng,
+            p.h3_index,
+            p.owner_full_name,
+            NULLIF(to_jsonb(p) ->> 'owner_occupied', '')::BOOLEAN AS owner_occupied,
+            NULLIF(to_jsonb(p) ->> 'corporate_owned', '')::BOOLEAN AS corporate_owned,
+            NULLIF(to_jsonb(p) ->> 'investor_owned', '')::BOOLEAN AS investor_owned,
+            p.beds,
+            p.baths,
+            p.sqft,
+            p.lot_size,
+            p.year_built,
+            p.price,
+            p.sold_date,
+            p.sale_type,
+            p.property_type,
+            p.mls_id,
+            p.url,
+            p.data_source,
+            p.sale_confidence,
+            p.original_status,
+            wp.route_active,
+            wp.status,
+            wp.assigned_route_id,
+            p.created_at,
+            p.updated_at
+        FROM workspace_properties wp
+        JOIN properties p ON p.id = wp.property_id
+        WHERE wp.user_email = ${workspaceEmail}
+          AND p.lat IS NOT NULL
+          AND p.lng IS NOT NULL
+          AND (p.address_hash = ANY(${hashes}) OR p.legacy_hash = ANY(${hashes}))
+        ORDER BY p.id, wp.updated_at DESC
+        LIMIT ${limit}
+    `;
+}
+
+function normalizeNeonRow(row) {
+    return {
+        ...row,
+        id: String(row.id),
+        address_hash: row.address_hash || String(row.id),
+        created_date: row.created_at,
+        updated_date: row.updated_at,
+    };
+}
+
+async function loadImportedRouteCollection(base44, user, routeIds, fieldsMode = null) {
     if (!Array.isArray(routeIds) || !routeIds.length || routeIds.length > 40
         || routeIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 256)) {
         throw new HttpError(400, 'invalid_route_collection', 'Select between 1 and 40 saved routes.');
@@ -391,7 +477,7 @@ async function loadImportedRouteCollection(base44, user, routeIds) {
     // a client-supplied manager id. Reps can only request their visible routes.
     const visible = asArray(await retryDataRead(() => base44.entities.SavedRoute.filter({
         id: { $in: ids }
-    }, '-created_date', ids.length)));
+    }, '-created_date', ids.length, 0, ROUTE_HYDRATION_FIELDS)));
     const byId = new Map(visible.filter(route => ids.includes(route.id)).map(route => [route.id, route]));
     const hidden = ids.filter(id => !byId.has(id));
     if (hidden.length) {
@@ -402,7 +488,7 @@ async function loadImportedRouteCollection(base44, user, routeIds) {
             const managerId = String(teamLead.managerId);
             const teamRoutes = asArray(await retryDataRead(() => base44.asServiceRole.entities.SavedRoute.filter({
                 id: { $in: hidden }, manager_id: managerId
-            }, '-created_date', hidden.length)));
+            }, '-created_date', hidden.length, 0, ROUTE_HYDRATION_FIELDS)));
             for (const route of teamRoutes) {
                 if (hidden.includes(route?.id) && String(route.manager_id || '') === managerId) byId.set(route.id, route);
             }
@@ -428,13 +514,116 @@ async function loadImportedRouteCollection(base44, user, routeIds) {
     for (const [managerId, group] of groups) {
         propertiesByManager.set(managerId, await loadWorkspaceServiceImports(base44, user, group.route, [...group.hashes]));
     }
+
+    // If every route was satisfied by Base44 workspace imports, return without
+    // touching Neon. Otherwise hydrate remaining Precision/Neon hashes in one
+    // batched Neon query per unique authorized workspace email.
+    const unresolvedRoutes = routes.filter(route => (
+        normalizedHashes(route.property_hashes).some(hash => !propertiesByManager.get(route.manager_id)?.has(hash))
+    ));
+    const neonByRouteId = new Map();
+    if (unresolvedRoutes.length > 0) {
+        const databaseUrl = Deno.env.get('DATABASE_URL');
+        if (databaseUrl) {
+            const sql = neon(databaseUrl);
+            const tenantCache = new Map();
+            const resolveTenantCached = async (route) => {
+                const key = `${route.manager_id || ''}:${route.created_by || ''}`;
+                if (!tenantCache.has(key)) {
+                    tenantCache.set(key, await resolveRouteTenantEmail(base44, user, route, ''));
+                }
+                return tenantCache.get(key);
+            };
+            const hashesByWorkspace = new Map();
+            const routeWorkspaceEmails = new Map();
+            for (const route of unresolvedRoutes) {
+                const tenant = await resolveTenantCached(route);
+                const emails = [...new Set([tenant.email, route.created_by, user.email]
+                    .map(value => String(value || '').trim()).filter(Boolean))];
+                routeWorkspaceEmails.set(route.id, emails);
+                const imported = propertiesByManager.get(route.manager_id);
+                const missing = normalizedHashes(route.property_hashes).filter(hash => !imported?.has(hash));
+                const primaryEmail = emails[0];
+                if (primaryEmail && missing.length) {
+                    if (!hashesByWorkspace.has(primaryEmail)) hashesByWorkspace.set(primaryEmail, new Set());
+                    missing.forEach(hash => hashesByWorkspace.get(primaryEmail).add(hash));
+                }
+            }
+            const workspaceHashMap = new Map();
+            const queryIntoWorkspace = async (workspaceEmail, targetHashes) => {
+                if (!workspaceEmail || !targetHashes.length) return;
+                try {
+                    const workspaceRows = await queryWorkspaceNeonProperties(
+                        sql, workspaceEmail, targetHashes, Math.min(5000, targetHashes.length)
+                    );
+                    if (!workspaceHashMap.has(workspaceEmail)) workspaceHashMap.set(workspaceEmail, new Map());
+                    const map = workspaceHashMap.get(workspaceEmail);
+                    for (const row of workspaceRows) {
+                        const property = normalizeNeonRow(row);
+                        map.set(property.address_hash, property);
+                        if (property.legacy_hash) map.set(property.legacy_hash, property);
+                    }
+                } catch (error) {
+                    console.warn('Bulk workspace route hydration unavailable:', error.message);
+                }
+            };
+            for (const [workspaceEmail, hashSet] of hashesByWorkspace) {
+                await queryIntoWorkspace(workspaceEmail, [...hashSet]);
+            }
+            // Secondary workspace emails and Precision puller emails only for
+            // hashes still uncovered after the primary workspace pass.
+            const pullerCache = new Map();
+            const secondaryByWorkspace = new Map();
+            for (const route of unresolvedRoutes) {
+                const imported = propertiesByManager.get(route.manager_id);
+                const emails = routeWorkspaceEmails.get(route.id) || [];
+                const primaryMap = workspaceHashMap.get(emails[0]);
+                const stillMissing = normalizedHashes(route.property_hashes).filter(hash => (
+                    !imported?.has(hash) && !primaryMap?.has(hash)
+                ));
+                if (!stillMissing.length) continue;
+                const extraEmails = emails.slice(1);
+                const jobId = String(route?.metadata?.precision_area?.job_id || '').trim();
+                if (jobId) {
+                    const pullerKey = `${route.manager_id || ''}:${jobId}`;
+                    if (!pullerCache.has(pullerKey)) {
+                        pullerCache.set(pullerKey, await routePrecisionPullerEmail(base44, route));
+                    }
+                    const pullerEmail = pullerCache.get(pullerKey);
+                    if (pullerEmail && !emails.includes(pullerEmail)) extraEmails.push(pullerEmail);
+                }
+                routeWorkspaceEmails.set(route.id, [...emails, ...extraEmails]);
+                for (const email of extraEmails) {
+                    if (!secondaryByWorkspace.has(email)) secondaryByWorkspace.set(email, new Set());
+                    stillMissing.forEach(hash => secondaryByWorkspace.get(email).add(hash));
+                }
+            }
+            for (const [workspaceEmail, hashSet] of secondaryByWorkspace) {
+                await queryIntoWorkspace(workspaceEmail, [...hashSet]);
+            }
+            for (const route of unresolvedRoutes) {
+                const combined = new Map();
+                for (const email of routeWorkspaceEmails.get(route.id) || []) {
+                    const map = workspaceHashMap.get(email);
+                    if (!map) continue;
+                    for (const hash of normalizedHashes(route.property_hashes)) {
+                        if (!combined.has(hash) && map.has(hash)) combined.set(hash, map.get(hash));
+                    }
+                }
+                neonByRouteId.set(route.id, combined);
+            }
+        }
+    }
+
     return {
         success: true,
         hydration_version: ROUTE_HYDRATION_VERSION,
         routes: routes.map(route => ({
             id: route.id,
             properties: normalizedHashes(route.property_hashes)
-                .map(hash => propertiesByManager.get(route.manager_id)?.get(hash)).filter(Boolean)
+                .map(hash => propertiesByManager.get(route.manager_id)?.get(hash) || neonByRouteId.get(route.id)?.get(hash))
+                .filter(Boolean)
+                .map(property => projectRouteProperty(property, fieldsMode))
         }))
     };
 }
@@ -470,8 +659,9 @@ Deno.serve(async (req) => {
         if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
         const body = await req.json().catch(() => ({}));
+        const fieldsMode = body.fields === 'map' ? 'map' : null;
         if (Object.prototype.hasOwnProperty.call(body, 'route_ids')) {
-            return Response.json(await loadImportedRouteCollection(base44, user, body.route_ids));
+            return Response.json(await loadImportedRouteCollection(base44, user, body.route_ids, fieldsMode));
         }
         const hashes = Array.isArray(body.address_hashes)
             ? body.address_hashes.map(String).map(h => h.trim()).filter(Boolean)
@@ -585,7 +775,7 @@ Deno.serve(async (req) => {
                 user_email: targetEmail,
                 requested_count: hashes.length,
                 count: hashes.length,
-                properties: hashes.map(hash => importedByHash.get(hash))
+                properties: hashes.map(hash => projectRouteProperty(importedByHash.get(hash), fieldsMode))
             });
         }
 
@@ -597,79 +787,46 @@ Deno.serve(async (req) => {
         for (const owners of interactionOwnersByHash.values()) {
             interactionWorkspaceEmails.push(...owners);
         }
-        const precisionPullerEmail = authorizedRoute
-            ? await routePrecisionPullerEmail(base44, authorizedRoute)
-            : null;
-        const workspaceEmails = [...new Set([
+        const primaryWorkspaceEmails = [...new Set([
             targetEmail,
             authorizedRoute?.created_by,
             user.email,
-            precisionPullerEmail,
             ...interactionWorkspaceEmails
         ].map(value => String(value || '').trim()).filter(Boolean))];
         const rowsById = new Map();
-        for (const workspaceEmail of workspaceEmails) {
+        const coveredHashes = new Set();
+        const collectWorkspaceRows = async (workspaceEmail) => {
+            const workspaceRows = await queryWorkspaceNeonProperties(sql, workspaceEmail, hashes, limit);
+            for (const row of workspaceRows) {
+                rowsById.set(String(row.id), row);
+                if (row.address_hash) coveredHashes.add(String(row.address_hash));
+                if (row.legacy_hash) coveredHashes.add(String(row.legacy_hash));
+            }
+        };
+        let workspaceAvailable = true;
+        for (const workspaceEmail of primaryWorkspaceEmails) {
             try {
-                const workspaceRows = await sql`
-                SELECT DISTINCT ON (p.id)
-                    p.id,
-                    p.address_hash,
-                    p.legacy_hash,
-                    p.full_address,
-                    p.house_number,
-                    p.street_name,
-                    p.city,
-                    p.state,
-                    p.zip_code,
-                    p.lat,
-                    p.lng,
-                    p.h3_index,
-                    p.owner_full_name,
-                    NULLIF(to_jsonb(p) ->> 'owner_occupied', '')::BOOLEAN AS owner_occupied,
-                    NULLIF(to_jsonb(p) ->> 'corporate_owned', '')::BOOLEAN AS corporate_owned,
-                    NULLIF(to_jsonb(p) ->> 'investor_owned', '')::BOOLEAN AS investor_owned,
-                    p.beds,
-                    p.baths,
-                    p.sqft,
-                    p.lot_size,
-                    p.year_built,
-                    p.price,
-                    p.sold_date,
-                    p.sale_type,
-                    p.property_type,
-                    p.mls_id,
-                    p.url,
-                    p.data_source,
-                    p.sale_confidence,
-                    p.original_status,
-                    wp.route_active,
-                    wp.status,
-                    wp.assigned_route_id,
-                    p.created_at,
-                    p.updated_at
-                FROM workspace_properties wp
-                JOIN properties p ON p.id = wp.property_id
-                WHERE wp.user_email = ${workspaceEmail}
-                  AND p.lat IS NOT NULL
-                  AND p.lng IS NOT NULL
-                  AND (p.address_hash = ANY(${hashes}) OR p.legacy_hash = ANY(${hashes}))
-                ORDER BY p.id, wp.updated_at DESC
-                LIMIT ${limit}
-            `;
-                for (const row of workspaceRows) {
-                    rowsById.set(String(row.id), row);
-                }
-                const coveredHashes = new Set();
-                for (const row of rowsById.values()) {
-                    if (row.address_hash) coveredHashes.add(String(row.address_hash));
-                    if (row.legacy_hash) coveredHashes.add(String(row.legacy_hash));
-                }
+                await collectWorkspaceRows(workspaceEmail);
                 if (hashes.every(hash => coveredHashes.has(hash))) break;
             } catch (error) {
                 // A missing or lagging workspace link table must not prevent a
                 // caller-visible historical route from using its recovery copies.
                 console.warn('Workspace route hydration unavailable:', error.message);
+                workspaceAvailable = false;
                 break;
+            }
+        }
+        // Only check FetchJob + TeamMember when the primary workspace did not
+        // already satisfy every hash on the route (e.g. rep-pulled Precision
+        // routes saved into the team workspace).
+        if (workspaceAvailable && authorizedRoute && hashes.some(hash => !coveredHashes.has(hash))) {
+            const precisionPullerEmail = await routePrecisionPullerEmail(base44, authorizedRoute);
+            if (precisionPullerEmail && !primaryWorkspaceEmails.includes(precisionPullerEmail)) {
+                try {
+                    await collectWorkspaceRows(precisionPullerEmail);
+                } catch (error) {
+                    console.warn('Workspace route hydration unavailable:', error.message);
+                }
             }
         }
         const rows = [...rowsById.values()];
@@ -872,7 +1029,10 @@ Deno.serve(async (req) => {
             }
         }
 
-        const properties = hashes.map(hash => byHash.get(hash)).filter(Boolean);
+        const properties = hashes
+            .map(hash => byHash.get(hash))
+            .filter(Boolean)
+            .map(property => projectRouteProperty(property, fieldsMode));
 
         return Response.json({
             success: true,

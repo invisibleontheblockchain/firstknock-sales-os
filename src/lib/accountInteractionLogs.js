@@ -21,13 +21,63 @@ export function getAccountManagerIds(user) {
     .filter((id, index, all) => all.indexOf(id) === index);
 }
 
-export async function fetchAccountInteractionLogs(user, limit = 5000) {
+// Only the fields the map, route progress, dispatch recommendations and
+// client-side status derivation read. Omitting notes, addresses, homeowner
+// names, photo links and idempotency metadata cuts the map's startup log
+// payload dramatically so <ManagerMapLayers> unlocks much faster.
+export const ACCOUNT_INTERACTION_LOG_FIELDS = Object.freeze([
+  'id',
+  'address_hash',
+  'created_date',
+  'updated_date',
+  'created_by',
+  'created_by_id',
+  'manager_id',
+  'logged_by_user_id',
+  'rep_id',
+  'route_id',
+  'parsed_status',
+  'counts_as_knock',
+  'source',
+  'workflow_action',
+  'workflow_bucket',
+  'sale_amount',
+  'gps_proof_lat',
+  'gps_proof_lng',
+]);
+
+async function filterCreatedByFallback(email, managerIds, limit, fields) {
+  if (!email) return [];
+  if (!managerIds.length) {
+    return base44.entities.InteractionLog.filter({ created_by: email }, '-created_date', limit, 0, fields);
+  }
+  // Almost every modern row authored by this user is already covered by the
+  // manager_id read above. Exclude those tenant keys so we don't download up
+  // to 5,000 overlapping rows twice, falling back only if an older runtime
+  // rejects $nin.
+  try {
+    return await base44.entities.InteractionLog.filter(
+      { created_by: email, manager_id: { $nin: managerIds } },
+      '-created_date',
+      limit,
+      0,
+      fields,
+    );
+  } catch (error) {
+    const status = Number(error?.status || error?.response?.status || 0);
+    if (status !== 400) throw error;
+    return base44.entities.InteractionLog.filter({ created_by: email }, '-created_date', limit, 0, fields);
+  }
+}
+
+export async function fetchAccountInteractionLogs(user, limit = 5000, fields = ACCOUNT_INTERACTION_LOG_FIELDS) {
   const email = getUserEmail(user);
+  const managerIds = getAccountManagerIds(user);
   const groups = await Promise.all([
-    ...getAccountManagerIds(user).map((managerId) => (
-      base44.entities.InteractionLog.filter({ manager_id: managerId }, '-created_date', limit)
+    ...managerIds.map((managerId) => (
+      base44.entities.InteractionLog.filter({ manager_id: managerId }, '-created_date', limit, 0, fields)
     )),
-    email ? base44.entities.InteractionLog.filter({ created_by: email }, '-created_date', limit) : [],
+    filterCreatedByFallback(email, managerIds, limit, fields),
   ]);
   return dedupeEntities(groups.flatMap(toEntityArray));
 }

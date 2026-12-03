@@ -219,7 +219,10 @@ export function routeLocationHint(route, homesByHash = null) {
     const metadata = route?.metadata || {};
     const candidates = [metadata.road_geometry_segments?.[0]?.points?.[0], metadata.road_geometry?.[0],
         (metadata.precision_area?.polygon || metadata.drawn_polygon || metadata.polygon)?.[0],
-        route?.start_location, route?.startLocation];
+        route?.start_location, route?.startLocation,
+        metadata.anchor, metadata.anchor?.point, metadata.anchor?.location,
+        metadata.route_bounds?.start, metadata.route_bounds?.end,
+        route?.end_location, route?.endLocation];
     for (const candidate of candidates) {
         const point = pointOf(candidate);
         if (usablePoint(point)) return point;

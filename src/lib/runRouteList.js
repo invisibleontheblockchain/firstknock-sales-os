@@ -15,6 +15,20 @@ export function runRouteListCacheKey(scope) {
   ].join(':');
 }
 
+// Reads this account's last good device snapshot for instant initial paint
+// while the live route list refreshes in the background. Always re-applies the
+// tenant boundary before returning anything.
+export async function readCachedRunRouteList({ scope, cache = null }) {
+  if (!scope?.userId || !cache?.getItem) return null;
+  try {
+    const cached = await cache.getItem(runRouteListCacheKey(scope));
+    if (!Array.isArray(cached)) return null;
+    return collectKnockRoutes([cached], scope);
+  } catch {
+    return null;
+  }
+}
+
 // Loads the Run Route list with a deadline on every page. A good result is
 // saved on the device; when the network fails, the last good list for this
 // same account is shown instead (marked fromCache) so the rep can keep working.

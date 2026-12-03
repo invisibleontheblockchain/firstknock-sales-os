@@ -1,8 +1,14 @@
+import localforage from 'localforage';
 import { base44 } from '@/api/base44Client';
 import { mapTerritoryBootstrapOptions } from '@/components/map/mapTerritoryLoading';
+import { seedHydratedRouteCache } from '@/components/logic/routeHydration';
+import { buildRepRouteScope } from '@/components/rep/repRouteCollection';
 import { fetchAccountInteractionLogs } from '@/lib/accountInteractionLogs';
+import { MAP_ROUTE_FIELDS } from '@/lib/mapRouteFields';
 import { withReadDeadline } from '@/lib/readRequest';
 import { isManagerAccount, landingPageForAccount } from '@/lib/roles';
+import { readCachedRoutePins } from '@/lib/routeMapPinCache';
+import { loadRunRouteList, readCachedRunRouteList } from '@/lib/runRouteList';
 import { pageNameForPath, preloadPage } from '@/lib/pagePreload';
 import { warmMapTiles } from '@/lib/mapTileWarmup';
 
@@ -37,4 +43,37 @@ export function startLandingPrefetch(queryClient, user, pathname = globalThis.lo
     staleTime: 1000 * 60 * 2,
     queryFn: () => withReadDeadline(() => fetchAccountInteractionLogs(user)),
   });
+  // Start loading the saved route list alongside territory and outcomes so the
+  // map does not wait for its 300 KB chunk before requesting routes.
+  const savedRouteScope = buildRepRouteScope(user);
+  if (savedRouteScope.userId) {
+    // Warm the in-memory route pin cache from IndexedDB while the map chunk
+    // downloads so unchanged saved routes paint immediately without waiting
+    // on backend pin lookups.
+    readCachedRunRouteList({ scope: savedRouteScope, cache: localforage })
+      .then((cachedRoutes) => (
+        cachedRoutes?.length ? readCachedRoutePins(cachedRoutes, user.email, localforage) : []
+      ))
+      .then((hydrated) => {
+        if (hydrated.length) seedHydratedRouteCache(hydrated, user.email);
+      })
+      .catch(() => {});
+    queryClient.prefetchQuery({
+      queryKey: [
+        'savedRoutes',
+        savedRouteScope.userId,
+        savedRouteScope.managerId,
+        savedRouteScope.managerAccount ? 'manager' : 'rep',
+        savedRouteScope.userEmail,
+      ],
+      staleTime: 1000 * 60 * 2,
+      queryFn: () => loadRunRouteList({
+        fetchFilterPage: (filter, limit, skip, fields) => (
+          base44.entities.SavedRoute.filter(filter, '-created_date', limit, skip, fields || MAP_ROUTE_FIELDS)
+        ),
+        scope: savedRouteScope,
+        cache: localforage,
+      }),
+    });
+  }
 }

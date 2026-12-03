@@ -11,7 +11,7 @@ import useAppointmentMapFocus from '@/hooks/useAppointmentMapFocus'; import Appo
 import { base44 } from '@/api/base44Client';
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { storage } from '@/lib/storage';
-import { readRetryDelay, retryRead, shouldRetryRead, withReadDeadline } from '@/lib/readRequest'; import localforage from 'localforage'; import { loadRunRouteList } from '@/lib/runRouteList'; import useRemoveInteraction from '@/components/map/useRemoveInteraction';
+import { readRetryDelay, retryRead, shouldRetryRead, withReadDeadline } from '@/lib/readRequest'; import localforage from 'localforage'; import { loadRunRouteList, readCachedRunRouteList } from '@/lib/runRouteList'; import { readCachedRoutePins, writeCachedRoutePins } from '@/lib/routeMapPinCache'; import useRemoveInteraction from '@/components/map/useRemoveInteraction';
 
 import { toast } from "sonner";
 import { determineEffectiveStatus, isPointInPolygon } from '../components/logic/territoryLogic';
@@ -45,7 +45,7 @@ const CommandCenterDashboard = React.lazy(() => import('../components/dashboard/
 const MapSettingsPanel = React.lazy(() => import('../components/map/MapSettingsPanel'));
 import RouteBuilderSettings, { preloadCanvasBuilderSettings } from '../components/map/RouteBuilderSettings';
 const TerritorySetupWizard = React.lazy(() => import('../components/manager/TerritorySetupWizard'));
-import { hydrateRouteForMap, hydrateRoutesForMap } from '@/components/logic/routeHydration';
+import { hydrateRouteForMap, hydrateRoutesForMap, readCachedHydratedRoutes, seedHydratedRouteCache } from '@/components/logic/routeHydration';
 import { hasCompleteRouteMapPoints, indexRouteProperties, orderRouteProperties, selectRoutesToHydrate } from '@/components/logic/routeHydrationCore';
 import { getReadyRouteMapPoints, loadSavedRouteSelection } from '@/components/logic/routeMapSelection';
 import { mergeAnchoredRoute } from '@/lib/routeAnchorState';
@@ -727,10 +727,49 @@ export default function Home() {
         },
         enabled: !!user?.id
     });
-    const allSavedRoutes = useMemo(
-        () => Array.isArray(savedRoutesRaw) ? savedRoutesRaw : (savedRoutesRaw?.items || []),
-        [savedRoutesRaw]
-    );
+    const savedRouteScopeKey = `${savedRouteScope.userId}:${savedRouteScope.managerId || ''}:${savedRouteScope.managerAccount ? 'manager' : 'rep'}:${savedRouteScope.userEmail}`;
+    const [cachedSavedRoutesSnapshot, setCachedSavedRoutesSnapshot] = useState({ scopeKey: '', items: null });
+    useEffect(() => {
+        let cancelled = false;
+        if (!savedRouteScope.userId) {
+            setCachedSavedRoutesSnapshot({ scopeKey: '', items: null });
+            return undefined;
+        }
+        readCachedRunRouteList({ scope: savedRouteScope, cache: localforage }).then(async (items) => {
+            if (cancelled || !Array.isArray(items)) return;
+            // Warm in-memory route pins from device storage before exposing the
+            // cached route list so savedRouteMapProperties hits RAM cache
+            // immediately instead of firing network hydration requests.
+            if (items.length > 0 && user?.email) {
+                const cachedPins = await readCachedRoutePins(items, user.email, localforage).catch(() => []);
+                if (!cancelled && cachedPins.length > 0) {
+                    seedHydratedRouteCache(cachedPins, user.email);
+                    setServerHydratedSavedRoutes(current => {
+                        const byId = new Map(current.map(item => [item.id, item]));
+                        for (const route of cachedPins) {
+                            const previous = byId.get(route.id);
+                            byId.set(route.id, orderRouteProperties(route, previous?.allProperties || previous?.properties || []));
+                        }
+                        return items.map(saved => byId.get(saved.id) || saved);
+                    });
+                }
+            }
+            if (!cancelled) {
+                setCachedSavedRoutesSnapshot({ scopeKey: savedRouteScopeKey, items });
+            }
+        }).catch(() => {});
+        return () => { cancelled = true; };
+    }, [savedRouteScope, savedRouteScopeKey, user?.email]);
+
+    const allSavedRoutes = useMemo(() => {
+        if (savedRoutesRaw !== undefined) {
+            return Array.isArray(savedRoutesRaw) ? savedRoutesRaw : (savedRoutesRaw?.items || []);
+        }
+        if (cachedSavedRoutesSnapshot.scopeKey === savedRouteScopeKey && Array.isArray(cachedSavedRoutesSnapshot.items)) {
+            return cachedSavedRoutesSnapshot.items;
+        }
+        return [];
+    }, [savedRoutesRaw, cachedSavedRoutesSnapshot, savedRouteScopeKey]);
     const savedRoutes = useMemo(
         () => filterRoutesByStatus(allSavedRoutes, 'all'),
         [allSavedRoutes]
@@ -1020,6 +1059,15 @@ export default function Home() {
             metadata: isGeneratedRoute ? { ...safeRouteMetadata, ...precisionAreaMetadata, newly_generated: true, generated_at: generatedAt } : safeRouteMetadata,
             silent // Pass silent flag to mutation
         });
+        // Seed both in-memory and device pin caches immediately so a newly
+        // saved route paints on the map without waiting on a round-trip lookup.
+        if (saved?.id && !String(saved.id).startsWith('local_') && user?.email) {
+            const hydratedNewRoute = orderRouteProperties(saved, savedProperties);
+            if (hasCompleteRouteMapPoints(hydratedNewRoute)) {
+                seedHydratedRouteCache([hydratedNewRoute], user.email);
+                writeCachedRoutePins([hydratedNewRoute], user.email, localforage).catch(() => {});
+            }
+        }
         await (await import('@/lib/roadAwareRoutingBeta')).bindBetaGeneratedRoutes(saved);
         if (assignedRepId && !String(saved.id).startsWith('local_') && saved.route_origin_mode === 'none') {
             try {
@@ -1455,6 +1503,56 @@ export default function Home() {
             return hydrated;
         },
     });
+
+    // Restore complete pins from the in-memory and IndexedDB device caches
+    // whenever savedRoutes changes (e.g. remount after visiting Team, or reload
+    // where live savedRoutes landed before the cached list snapshot).
+    useEffect(() => {
+        let cancelled = false;
+        if (!user?.email || savedRoutes.length === 0) return undefined;
+        const mergeHydrated = (entries) => {
+            if (!entries.length) return;
+            setServerHydratedSavedRoutes(current => {
+                const byId = new Map(current.map(item => [item.id, item]));
+                let changed = false;
+                for (const route of entries) {
+                    const previous = byId.get(route.id);
+                    if (previous && hasCompleteRouteMapPoints(previous)
+                        && (previous.updated_date || '') === (route.updated_date || '')
+                        && (previous.property_hashes?.length || 0) === (route.property_hashes?.length || 0)) {
+                        continue;
+                    }
+                    byId.set(route.id, orderRouteProperties(route, previous?.allProperties || previous?.properties || []));
+                    changed = true;
+                }
+                return changed ? savedRoutes.map(saved => byId.get(saved.id) || saved) : current;
+            });
+        };
+        const fromMemory = readCachedHydratedRoutes(savedRoutes, user.email);
+        mergeHydrated(fromMemory);
+        const memoryIds = new Set(fromMemory.map(route => route.id));
+        const missingFromMemory = savedRoutes.filter(route => !memoryIds.has(route.id));
+        if (missingFromMemory.length > 0) {
+            readCachedRoutePins(missingFromMemory, user.email, localforage).then((fromDevice) => {
+                if (cancelled || !fromDevice.length) return;
+                seedHydratedRouteCache(fromDevice, user.email);
+                mergeHydrated(fromDevice);
+            }).catch(() => {});
+        }
+        return () => { cancelled = true; };
+    }, [user?.email, savedRouteMapManifestKey]);
+
+    // Persist complete hydrated route pins to IndexedDB so future opens paint
+    // routes almost instantaneously without re-querying Neon or Base44.
+    useEffect(() => {
+        if (!user?.email) return;
+        const candidates = [
+            ...(Array.isArray(cachedHydratedSavedRoutes) ? cachedHydratedSavedRoutes : []),
+            ...(Array.isArray(serverHydratedSavedRoutes) ? serverHydratedSavedRoutes : []),
+        ].filter(route => route?.id && hasCompleteRouteMapPoints(route));
+        if (candidates.length === 0) return;
+        writeCachedRoutePins(candidates, user.email, localforage).catch(() => {});
+    }, [user?.email, cachedHydratedSavedRoutes, serverHydratedSavedRoutes]);
 
     // The notice can be closed. For incomplete routes it stays closed for those
     // exact routes on this device; any other failure stays closed until it changes.
