@@ -252,6 +252,11 @@ export async function preparePropertyImport(rows, fileName, { geocodeBatch, onPr
     });
   }
   const properties = [...candidates.values()].map(item => item.property).filter(validCoordinates);
+  if (!properties.length && skippedRows.length && skippedRows.every(row => row.reason === 'Missing address and coordinates')) {
+    // Nothing was looked up: the column was found but every cell in it is
+    // blank. Say so, rather than suggest the addresses were wrong.
+    throw new Error(`Every row in ${fileName} has an empty ${mapping.address || 'Address'} column. Check that the addresses are in that column and try again.`);
+  }
   if (!properties.length) throw new Error(`No properties could be located. Check the addresses, city, state and ZIP in ${fileName}.`);
   return {
     fileName, routeName: text(fileName).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') || 'Imported Route',
