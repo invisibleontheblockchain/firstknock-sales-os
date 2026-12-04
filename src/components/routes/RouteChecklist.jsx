@@ -550,7 +550,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
             else if (lower.includes('not moved in') || lower.includes('haven\'t moved')) status = 'NOT_MOVED_IN';
             else if (lower.includes('decision maker') || lower.includes('dm not home') || lower.includes('husband') || lower.includes('wife')) status = 'DM_NOT_HOME';
             else if (lower.includes('yes') || lower.includes('interested')) status = 'QUALIFIED';
-            if (confirm(`Heard: "${text}"\nStatus: ${outcomeLabel(status)}\n\nSave?`)) {
+            if (confirm(`Heard: "${text}"\nStatus: ${appointmentSetting ? outcomeLabel(status) : status}\n\nSave?`)) {
                 if (status === 'SOLD' && appointmentSetting) {
                     saveSold(property, '');
                 } else if (status === 'SOLD') {

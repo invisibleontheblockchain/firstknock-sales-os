@@ -177,7 +177,7 @@ export default function ManagerPropertyDetailSheet({
         const saved = await handleLogResult(selectedProperty, status);
         if (saved === false) return;
         setSelectedProperty(null);
-        toast.success(`Logged as ${outcomeLabel(status)}`);
+        toast.success(`Logged as ${appointmentSetting ? outcomeLabel(status) : status}`);
     };
 
     return (

@@ -41,7 +41,10 @@ export default function PropertyHistory({ logs, onClearDecision, allowDeleteAll 
                     : noteMatch?.[1]?.trim();
                 const phoneMatch = log.raw_input_text?.match(/Phone:\s*(.+?)(\s*\||$)/);
                 const phone = phoneMatch?.[1]?.trim();
-                const timeMatch = log.raw_input_text?.match(/(?:Time|Callback|Appointment):\s*(.+?)(\s*\||$)/);
+                // A set records its appointment time (appointment-setting workspaces only).
+                const timeMatch = log.raw_input_text?.match(appointmentSetting
+                    ? /(?:Time|Callback|Appointment):\s*(.+?)(\s*\||$)/
+                    : /(?:Time|Callback):\s*(.+?)(\s*\||$)/);
                 const callbackTime = timeMatch?.[1]?.trim();
 
                 return (
