@@ -80,7 +80,8 @@ import KnockLimitBanner from '@/components/upgrade/KnockLimitBanner';
 import { createOutcomeIdempotencyKey, getOutcomeGateFromError } from '@/components/upgrade/knockGate';
 import { ensureRepRouteIdentity, repRouteIdentityNeedsClaim } from '@/lib/repRouteIdentity';
 import { geocodeAddress } from '@/lib/geocoding';
-import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
+import { WORKSPACE_FEATURE, useOutcomeVocabulary, useWorkspaceFeature } from '@/lib/workspaceFeatures';
+import { UPLOAD_AGE_FILTERS, matchesUploadAge, stopUploadedAt, uploadAgeDays } from '@/lib/routeUploadAge';
 import { calculateRouteDistanceMiles, isValidRoutePoint } from '@/lib/routeBounds';
 import { getFieldRoutesCapability } from '@/api/fieldRoutes';
 import { useFieldRoutesInspectionQueue } from '@/components/fieldroutes/useFieldRoutesInspectionQueue';
@@ -139,6 +140,10 @@ export default function RepHome() {
   const [, setSelectedPropertyIndex] = useState(null);
   const [filterStatus, setFilterStatus] = useState('all');
   const { appointmentSetting, wins } = useOutcomeVocabulary();
+  // Workspaces that work the newest upload first see when each stop was
+  // uploaded and can filter by it.
+  const showUploadAge = useWorkspaceFeature(WORKSPACE_FEATURE.ROUTE_UPLOAD_AGE);
+  const [uploadAgeFilter, setUploadAgeFilter] = useState('all');
   const [showKeptOnFile, setShowKeptOnFile] = useState(false);
   const [todoRouteTypes, setTodoRouteTypes] = useState([...DEFAULT_TODO_ROUTE_FILTERS]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -1007,13 +1012,14 @@ export default function RepHome() {
         effective_status: status,
         workflow_bucket: getWorkflowBucketFromLogs(pLogs),
         workflow_action: latestLog?.workflow_action || null,
+        ...(showUploadAge ? { uploaded_age_days: uploadAgeDays(stopUploadedAt(activeRoute, p)) } : {}),
       };
     });
 
     // SavedRoute.property_hashes is the source of truth. Checklist/Optimize writes this order,
     // so Run Route must preserve it exactly instead of applying another local reorder.
     return orderedProps;
-  }, [activeRoute, properties, logs]);
+  }, [activeRoute, properties, logs, showUploadAge]);
 
   const expectedRoutePropertyCount = activeRoute?.property_hashes?.length || 0;
   const routeHydrationComplete = expectedRoutePropertyCount === 0 || (
@@ -1181,6 +1187,8 @@ export default function RepHome() {
         }
       }
 
+      if (showUploadAge && !matchesUploadAge(p.uploaded_age_days, uploadAgeFilter)) return false;
+
       // Sales-funnel views: Todo keeps every non-terminal opportunity, Done
       // contains only closed-won and closed-lost outcomes.
       if (filterStatus === 'todo') return matchesTodoRouteFilters(p, todoRouteTypes);
@@ -1188,7 +1196,7 @@ export default function RepHome() {
       if (filterStatus === 'sold') return p.effective_status === 'SOLD';
       return true;
     });
-  }, [routeProperties, filterStatus, searchQuery, soldDateFilter, todoRouteTypes]);
+  }, [routeProperties, filterStatus, searchQuery, soldDateFilter, todoRouteTypes, showUploadAge, uploadAgeFilter]);
 
   const visiblePropertyKeys = useMemo(
     () => getVisiblePropertyKeys(filteredProperties),
@@ -2113,6 +2121,21 @@ export default function RepHome() {
 
                 {/* Bottom Row: Date Filter & Search */}
                 <div className="flex items-center gap-2 lg:min-w-0 lg:justify-end">
+                    {/* Upload date filter (newest-upload-first workspaces) */}
+                    {showUploadAge &&
+          <div className="relative flex-1 min-w-0">
+                        <select
+              value={uploadAgeFilter}
+              onChange={(e) => setUploadAgeFilter(e.target.value)}
+              aria-label="Filter by upload date"
+              className="appearance-none w-full h-8 pl-2.5 pr-7 text-[10px] font-bold bg-white/[0.04] border border-white/10 text-white rounded-lg outline-none focus:border-[#2EEB57]/60 cursor-pointer [color-scheme:dark] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] lg:h-12 lg:rounded-xl lg:pl-3 lg:pr-9 lg:text-xs">
+                            {UPLOAD_AGE_FILTERS.map((option) =>
+              <option key={option.id} className="bg-black text-white" value={option.id}>{option.label}</option>
+              )}
+                        </select>
+                        <CalendarDays className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#8888A0] pointer-events-none" />
+                    </div>
+          }
                     {/* Sold Date Filter */}
                     <div className="relative flex-1 min-w-0">
                         <select

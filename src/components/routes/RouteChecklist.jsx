@@ -13,7 +13,8 @@ import {
     formatRunRouteAge,
     latestOutcomeNote,
 } from '../logic/outcomeStatus';
-import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
+import { WORKSPACE_FEATURE, useOutcomeVocabulary, useWorkspaceFeature } from '@/lib/workspaceFeatures';
+import { UPLOAD_AGE_FILTERS, matchesUploadAge, stopUploadedAt, uploadAgeDays } from '@/lib/routeUploadAge';
 import { splitWalkingOrder, walkingStopNumbers } from '../logic/routeWalkingOrder';
 import {
     CHECKLIST_STAGES,
@@ -72,6 +73,8 @@ const KEPT_ON_FILE_HEADER = Object.freeze({ keptOnFileHeader: true });
 export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutcome, onNoteSaved, onClose, navigationApp = 'apple', activeRouteSoldFilter, setActiveRouteSoldFilter }) {
     const [latestRoute, setLatestRoute] = useState(route);
     const { appointmentSetting, options: STATUS_OPTIONS, label: outcomeLabel, shortLabel: outcomeShortLabel, wins } = useOutcomeVocabulary();
+    const showUploadAge = useWorkspaceFeature(WORKSPACE_FEATURE.ROUTE_UPLOAD_AGE);
+    const [uploadAgeFilter, setUploadAgeFilter] = useState('all');
     const [expandedId, setExpandedId] = useState(null);
     const [filter, setFilter] = useState('all');
     const [todoRouteTypes, setTodoRouteTypes] = useState([...DEFAULT_TODO_ROUTE_FILTERS]);
@@ -244,6 +247,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
 
     const filteredProperties = useMemo(() => {
         return visibleRouteProperties.filter(p => {
+            if (showUploadAge && !matchesUploadAge(uploadAgeDays(stopUploadedAt(latestRoute, p)), uploadAgeFilter)) return false;
             const status = propertyStatuses[p.address_hash] || 'ELIGIBLE';
             if (filter === 'todo') return matchesTodoRouteFilters(
                 p,
@@ -258,7 +262,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
             if (filter === 'sold') return status === 'SOLD';
             return decisionFilter === 'all' || status === decisionFilter;
         });
-    }, [visibleRouteProperties, propertyStages, propertyStatuses, logsByProperty, filter, decisionFilter, todoRouteTypes]);
+    }, [visibleRouteProperties, propertyStages, propertyStatuses, logsByProperty, filter, decisionFilter, todoRouteTypes, showUploadAge, uploadAgeFilter, latestRoute]);
 
     const listedStops = useMemo(
         () => splitWalkingOrder(filteredProperties, (property) => propertyStatuses[property.address_hash]),
@@ -672,6 +676,19 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                         ))}
                     </select>
                     <RouteScopeToggles {...scopeToggleProps} className="hidden max-w-full flex-wrap sm:flex" />
+                    {showUploadAge && (
+                        <select
+                            value={uploadAgeFilter}
+                            onChange={(e) => setUploadAgeFilter(e.target.value)}
+                            aria-label="Filter by upload date"
+                            className={FILTER_SELECT_CLASS}
+                            style={FILTER_SELECT_STYLE}
+                        >
+                            {UPLOAD_AGE_FILTERS.map(option => (
+                                <option key={option.id} value={option.id} style={FILTER_OPTION_STYLE}>{option.label}</option>
+                            ))}
+                        </select>
+                    )}
                     <button
                         onClick={handleRouteNavigation}
                         disabled={remainingProperties.length === 0 && !hasNextNavigationBatch}

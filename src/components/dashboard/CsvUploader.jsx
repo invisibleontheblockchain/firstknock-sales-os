@@ -19,6 +19,7 @@ import { hydrateRouteForMap } from '@/components/logic/routeHydration';
 import { fetchAllSavedRoutePages } from '@/components/rep/repRouteCollection';
 import { optimizeRouteByDistance } from '@/components/logic/routeOptimizer';
 import { createOutcomeIdempotencyKey } from '@/components/upgrade/knockGate';
+import { WORKSPACE_FEATURE, accountHasFeature } from '@/lib/workspaceFeatures';
 
 export default function CsvUploader() {
     const navigate = useNavigate();
@@ -129,6 +130,7 @@ export default function CsvUploader() {
             const currentUser = await base44.auth.me();
             const result = await savePropertyImport({ ...pendingImport, properties: importProperties }, {
                 client: base44, user: currentUser, routeId: pendingImport.routeId,
+                uploadOrder: accountHasFeature(currentUser, WORKSPACE_FEATURE.ROUTE_UPLOAD_AGE),
                 optimize: optimizeRouteByDistance,
                 optimizeRoad: tryRoadMatrixOptimize,
                 optimizeBeta: (await import('@/lib/roadAwareRoutingBeta')).prepareRoadAwareBetaComparison,

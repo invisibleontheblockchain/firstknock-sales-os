@@ -133,6 +133,7 @@ export async function optimizeImportedRoute({ route, properties, hashes, client,
 
 export function importOptimizationMessage(optimization) {
   if (!optimization) return '';
+  if (optimization.uploadOrdered) return 'Newest upload first: these stops lead the route, each upload in walking order.';
   if (optimization.status === 'unavailable') return 'Stops added. Run Optimize on the route to check the combined order.';
   const estimated = optimization.metadata?.routing?.distance_estimate !== 'road';
   if (optimization.status === 'improved') return estimated ? 'All stops reordered using estimated distances. Run Optimize to check road distances.' : 'All stops optimized together on road distances.';
