@@ -7,7 +7,8 @@ import RemoveRouteStopButton from '@/components/routes/RemoveRouteStopButton';
 import { buildFullAddress, openInMaps } from '@/components/logic/navigation';
 import { parseOptionalSaleAmount } from '@/components/analytics/salesManagement';
 
-import { OUTCOME_OPTIONS as STATUS_OPTIONS, latestOutcomeNote } from '@/components/logic/outcomeStatus';
+import { latestOutcomeNote } from '@/components/logic/outcomeStatus';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 const NOTE_AUTOSAVE_MS = 800;
 
@@ -62,6 +63,10 @@ export default function PropertyDetailSheet({
     const [callbackPhone, setCallbackPhone] = useState('');
     const [callbackError, setCallbackError] = useState('');
     const [showCallbackPrompt, setShowCallbackPrompt] = useState(false);
+    // Appointment-setting workspaces: Set asks for the appointment and the
+    // homeowner's contact (the same fields a callback takes) instead of a sale.
+    const { appointmentSetting, options: STATUS_OPTIONS } = useOutcomeVocabulary();
+    const [showSetPrompt, setShowSetPrompt] = useState(false);
     const [showSaleAmount, setShowSaleAmount] = useState(false);
     const [saleAmount, setSaleAmount] = useState('');
     const [saleAmountError, setSaleAmountError] = useState('');
@@ -126,7 +131,7 @@ export default function PropertyDetailSheet({
         };
     }, []);
 
-    const handleMark = async (status, { skipSaleAmount = false, skipCallbackDetails = false } = {}) => {
+    const handleMark = async (status, { skipSaleAmount = false, skipCallbackDetails = false, skipSetDetails = false } = {}) => {
         if (isSavingOutcome) return;
         // Free-limit gate: when disabled, every tap re-fires the upgrade prompt
         // and never saves an outcome.
@@ -135,8 +140,26 @@ export default function PropertyDetailSheet({
             return;
         }
 
+        const settingAppointment = appointmentSetting && status === 'SOLD';
+        const withSetDetails = settingAppointment && !skipSetDetails;
+        if (settingAppointment) {
+            setShowCallbackPrompt(false);
+            if (!showSetPrompt && !skipSetDetails) {
+                setShowSetPrompt(true);
+                setCallbackError('');
+                return;
+            }
+            if (!skipSetDetails && (!callbackName.trim() || !callbackPhone.trim() || !callbackTime)) {
+                setCallbackError('Appointment time, name, and phone number are required, or skip the details.');
+                return;
+            }
+            setCallbackError('');
+        } else {
+            setShowSetPrompt(false);
+        }
+
         let parsedSaleAmount = null;
-        if (status === 'SOLD') {
+        if (status === 'SOLD' && !settingAppointment) {
             if (!showSaleAmount && !skipSaleAmount) {
                 setShowSaleAmount(true);
                 setShowCallbackPrompt(false);
@@ -168,8 +191,9 @@ export default function PropertyDetailSheet({
             setCallbackError('');
         }
 
-        let noteText = `Marked as ${status}`;
+        let noteText = `Marked as ${settingAppointment ? 'SET' : status}`;
         if (visitNote) noteText += ` | Note: ${visitNote}`;
+        if (withSetDetails) noteText += ` | Contact: ${callbackName.trim()} | Phone: ${callbackPhone.trim()} | Appointment: ${callbackTime}`;
         if (status === 'CALLBACK' && !skipCallbackDetails && callbackName.trim()) noteText += ` | Contact: ${callbackName.trim()}`;
         if (status === 'CALLBACK' && !skipCallbackDetails && callbackPhone) noteText += ` | Phone: ${callbackPhone}`;
         if (status === 'CALLBACK' && !skipCallbackDetails && callbackTime) noteText += ` | Callback: ${callbackTime}`;
@@ -197,6 +221,12 @@ export default function PropertyDetailSheet({
             callback_contact_phone: status === 'CALLBACK' && !skipCallbackDetails ? callbackPhone.trim() : null,
             callback_time: status === 'CALLBACK' && !skipCallbackDetails ? callbackTime : null
         };
+        if (withSetDetails) {
+            // Not stored on the outcome; RepHome turns these into the Appointment.
+            logData.callback_contact_name = callbackName.trim();
+            logData.callback_contact_phone = callbackPhone.trim();
+            logData.appointment_time = new Date(callbackTime).toISOString();
+        }
 
         if (status === 'SOLD' && parsedSaleAmount !== null) {
             logData.sale_amount = parsedSaleAmount;
@@ -215,8 +245,9 @@ export default function PropertyDetailSheet({
         setShowSaleAmount(false);
         setSaleAmount('');
         setSaleAmountError('');
-        if (status === 'CALLBACK') {
+        if (status === 'CALLBACK' || settingAppointment) {
             setShowCallbackPrompt(false);
+            setShowSetPrompt(false);
             setCallbackName('');
             setCallbackPhone('');
             setCallbackTime('');
@@ -280,7 +311,7 @@ export default function PropertyDetailSheet({
                                     onClick={() => handleMark(opt.id)}
                                     disabled={isSavingOutcome}
                                     aria-busy={isPending}
-                                    className={`relative flex items-center justify-center gap-1 rounded-2xl text-center transition-all ${opt.id === 'SOLD' ? 'col-span-2 flex-row min-h-16 gap-2 py-4' : 'flex-col py-3.5'} ${outcomeDisabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'} ${isDimmed ? 'opacity-40' : ''} ${isPending ? 'scale-[0.97]' : ''} ${(showSaleAmount && opt.id === 'SOLD') || isPending ? 'ring-2 ring-[#2EEB57]' : ''}`}
+                                    className={`relative flex items-center justify-center gap-1 rounded-2xl text-center transition-all ${opt.id === 'SOLD' ? 'col-span-2 flex-row min-h-16 gap-2 py-4' : 'flex-col py-3.5'} ${outcomeDisabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'} ${isDimmed ? 'opacity-40' : ''} ${isPending ? 'scale-[0.97]' : ''} ${((showSaleAmount || showSetPrompt) && opt.id === 'SOLD') || isPending ? 'ring-2 ring-[#2EEB57]' : ''}`}
                                     style={{ background: opt.color === '#FFFFFF' ? 'rgba(255,255,255,0.055)' : opt.color + '14', border: `1px solid ${opt.color === '#FFFFFF' ? 'rgba(255,255,255,0.14)' : opt.color + '2e'}`, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)' }}
                                 >
                                     {isPending
@@ -339,6 +370,57 @@ export default function PropertyDetailSheet({
                                 Record callback without details
                             </button>
                             {callbackError && <p className="mt-2 text-[10px] font-bold text-red-300">{callbackError}</p>}
+                        </div>
+                    )}
+
+                    {showSetPrompt && (
+                        <div className="mt-2 rounded-2xl border border-[#39FF4A]/30 bg-[#39FF4A]/[0.06] p-3 animate-in slide-in-from-top-2 duration-200">
+                            <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-[#39FF4A]">Appointment set</p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <input
+                                    value={callbackName}
+                                    onChange={(e) => { setCallbackName(e.target.value); setCallbackError(''); }}
+                                    placeholder="Homeowner name"
+                                    aria-label="Homeowner name"
+                                    autoFocus
+                                    className="selectable-text w-full bg-black/70 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:border-[#2EEB57] focus:outline-none"
+                                />
+                                <input
+                                    type="tel"
+                                    value={callbackPhone}
+                                    onChange={(e) => { setCallbackPhone(e.target.value); setCallbackError(''); }}
+                                    placeholder="Phone number"
+                                    aria-label="Phone number"
+                                    className="selectable-text w-full bg-black/70 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:border-[#2EEB57] focus:outline-none"
+                                />
+                            </div>
+                            <div className="mt-2 flex gap-2">
+                                <input
+                                    type="datetime-local"
+                                    value={callbackTime}
+                                    onChange={(e) => { setCallbackTime(e.target.value); setCallbackError(''); }}
+                                    aria-label="Appointment date and time"
+                                    className="w-full bg-black/70 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:border-[#2EEB57] focus:outline-none [color-scheme:dark]"
+                                />
+                                <button
+                                    onClick={() => handleMark('SOLD')}
+                                    disabled={isSavingOutcome}
+                                    aria-busy={savingStatus === 'SOLD'}
+                                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2EEB57] text-black font-black text-xs active:scale-95 transition-all whitespace-nowrap disabled:opacity-60"
+                                >
+                                    {savingStatus === 'SOLD' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                    {savingStatus === 'SOLD' ? 'Saving...' : 'Save Set'}
+                                </button>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => handleMark('SOLD', { skipSetDetails: true })}
+                                disabled={isSavingOutcome}
+                                className="mt-2 w-full rounded-xl border border-[#39FF4A]/20 bg-[#39FF4A]/[0.04] px-3 py-2.5 text-xs font-black text-[#39FF4A]/80 transition-colors active:bg-[#39FF4A]/10 disabled:opacity-60"
+                            >
+                                Record set without details
+                            </button>
+                            {callbackError && <p role="alert" className="mt-2 text-[10px] font-bold text-red-300">{callbackError}</p>}
                         </div>
                     )}
 

@@ -6,16 +6,14 @@ import { getPropertyResultSummary } from '../logic/territoryLogic';
 import PropertyHistory from '@/components/rep/PropertyHistory';
 import HouseNoteField from '@/components/routes/HouseNoteField';
 import {
-    OUTCOME_OPTIONS as STATUS_OPTIONS,
     OUTCOME_COLORS as STATUS_COLORS,
     outcomeBorder,
-    outcomeLabel,
     outcomeTint,
     countPropertyVisits,
     formatRunRouteAge,
     latestOutcomeNote,
-    outcomeShortLabel
 } from '../logic/outcomeStatus';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 import { splitWalkingOrder, walkingStopNumbers } from '../logic/routeWalkingOrder';
 import {
     CHECKLIST_STAGES,
@@ -73,6 +71,7 @@ const KEPT_ON_FILE_HEADER = Object.freeze({ keptOnFileHeader: true });
 
 export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutcome, onNoteSaved, onClose, navigationApp = 'apple', activeRouteSoldFilter, setActiveRouteSoldFilter }) {
     const [latestRoute, setLatestRoute] = useState(route);
+    const { appointmentSetting, options: STATUS_OPTIONS, label: outcomeLabel, shortLabel: outcomeShortLabel, wins } = useOutcomeVocabulary();
     const [expandedId, setExpandedId] = useState(null);
     const [filter, setFilter] = useState('all');
     const [todoRouteTypes, setTodoRouteTypes] = useState([...DEFAULT_TODO_ROUTE_FILTERS]);
@@ -217,13 +216,16 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
         return stageMap;
     }, [visibleRouteProperties, propertyStatuses, logsByProperty]);
 
-    const decisionOptions = filter === 'todo'
+    const rawDecisionOptions = filter === 'todo'
         ? TODO_ROUTE_FILTER_OPTIONS
         : filter === 'done'
             ? STAGE_DECISION_OPTIONS[CHECKLIST_STAGES.COMPLETED]
             : filter === 'sold'
                 ? STAGE_DECISION_OPTIONS[CHECKLIST_STAGES.COMPLETED].filter(option => option.value === 'SOLD')
                 : ALL_DECISION_OPTIONS;
+    const decisionOptions = appointmentSetting
+        ? rawDecisionOptions.map(option => (option.value === 'SOLD' ? { ...option, label: outcomeLabel('SOLD') } : option))
+        : rawDecisionOptions;
     const displayedDecisionFilter = filter === 'todo'
         ? (todoRouteTypes.length === 1 ? todoRouteTypes[0] : 'all')
         : decisionFilter;
@@ -474,7 +476,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
 
         const logData = {
             parsed_status: 'SOLD',
-            raw_input_text: numericAmount === null ? 'SOLD' : `SOLD | Sale: $${numericAmount.toFixed(2)}`,
+            raw_input_text: appointmentSetting ? 'SET' : numericAmount === null ? 'SOLD' : `SOLD | Sale: $${numericAmount.toFixed(2)}`,
             ...houseNotePayload(property)
         };
         if (numericAmount !== null) logData.sale_amount = numericAmount;
@@ -486,6 +488,11 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
     };
 
     const handleSelectStatus = (property, statusId) => {
+        // An appointment-setting team records a set in one tap: no sale amount.
+        if (statusId === 'SOLD' && appointmentSetting) {
+            saveSold(property, '');
+            return;
+        }
         if (statusId === 'SOLD') {
             setSaleAmount('');
             setSaleAmountError('');
@@ -535,7 +542,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
             setIsListening(false);
             let status = 'ELIGIBLE';
             const lower = text.toLowerCase();
-            if (lower.includes('sold') || lower.includes('bought')) status = 'SOLD';
+            if (lower.includes('sold') || lower.includes('bought') || (appointmentSetting && lower.includes('appointment'))) status = 'SOLD';
             else if (/\b(?:not qualified|unqualified|nq)\b/.test(lower)) status = 'NOT_QUALIFIED';
             else if (lower.includes('not interested') || lower.includes('no') || lower.includes('go away')) status = 'HARD_NO';
             else if (lower.includes('call') || lower.includes('back') || lower.includes('busy')) status = 'CALLBACK';
@@ -543,8 +550,10 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
             else if (lower.includes('not moved in') || lower.includes('haven\'t moved')) status = 'NOT_MOVED_IN';
             else if (lower.includes('decision maker') || lower.includes('dm not home') || lower.includes('husband') || lower.includes('wife')) status = 'DM_NOT_HOME';
             else if (lower.includes('yes') || lower.includes('interested')) status = 'QUALIFIED';
-            if (confirm(`Heard: "${text}"\nStatus: ${status}\n\nSave?`)) {
-                if (status === 'SOLD') {
+            if (confirm(`Heard: "${text}"\nStatus: ${appointmentSetting ? outcomeLabel(status) : status}\n\nSave?`)) {
+                if (status === 'SOLD' && appointmentSetting) {
+                    saveSold(property, '');
+                } else if (status === 'SOLD') {
                     setSaleAmount('');
                     setSaleAmountError('');
                     setSelectedAction({ propertyId: property.address_hash, statusId: 'SOLD' });
@@ -611,7 +620,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                         { id: 'all', label: 'All', count: stats.total },
                         { id: 'todo', label: 'Todo', count: stats.todo },
                         { id: 'done', label: 'Done', count: stats.done },
-                        { id: 'sold', label: 'Sold', count: stats.sold },
+                        { id: 'sold', label: appointmentSetting ? 'Set' : 'Sold', count: stats.sold },
                     ]}
                 />
 
@@ -711,7 +720,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                 : filter === 'done'
                                     ? 'No completed outcomes yet.'
                                     : filter === 'sold'
-                                        ? 'No sales yet.'
+                                        ? `No ${wins.toLowerCase()} yet.`
                                         : 'No stops match this filter.'}
                         </p>
                     )}

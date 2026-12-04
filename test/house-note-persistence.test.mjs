@@ -74,7 +74,9 @@ test('the checklist renders outcomes from the shared status source', () => {
 
   // Equivalent statuses share the knock tab's values.
   const knock = readSource('src/components/rep/PropertyDetailSheet.jsx');
-  assert.match(knock, /OUTCOME_OPTIONS as STATUS_OPTIONS/);
+  // The knock tab takes the shared options through the workspace vocabulary,
+  // which only relabels SOLD for appointment-setting teams.
+  assert.match(knock, /options: STATUS_OPTIONS \} = useOutcomeVocabulary\(\)/);
   for (const option of OUTCOME_OPTIONS) {
     assert.equal(OUTCOME_COLORS[option.id], option.color);
   }

@@ -4,7 +4,8 @@ import { formatPropertyAge } from '@/utils';
 import { buildFullAddress, openInMaps } from '@/components/logic/navigation';
 import { isNewConstruction } from '@/lib/newConstruction';
 import NewBuildBadge from '@/components/rep/NewBuildBadge';
-import { formatRunRouteAge, outcomeBorder, outcomeColor, outcomeLabel, outcomeShortLabel, outcomeTint } from '@/components/logic/outcomeStatus';
+import { formatRunRouteAge, outcomeBorder, outcomeColor, outcomeTint } from '@/components/logic/outcomeStatus';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 const formatMoney = (value) => {
   const n = Number(value);
@@ -26,6 +27,7 @@ function PropertyCard({
   selected = false,
   onToggleSelect,
 }) {
+  const { label: outcomeLabel, shortLabel: outcomeShortLabel } = useOutcomeVocabulary();
   const hasOutcome = property.effective_status && property.effective_status !== 'ELIGIBLE';
   const statusColor = outcomeColor(property.effective_status);
   const soldDate = property.sold_date || property.soldDate || property.lastSoldDate || property.last_sold_date || property.saleDate || property.sale_date;
