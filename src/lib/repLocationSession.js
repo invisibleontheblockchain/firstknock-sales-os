@@ -17,7 +17,8 @@ export function startRepLocationSession({ geolocation, invoke, sessionId, onStat
     if (stopped) return;
     // Coming back to the app asks for a fix again, so allowing access is all it takes.
     onState({ error: error?.code === 1 ? 'Location permission is blocked. Allow location access for FirstKnock in your phone settings, then return to the app.'
-      : 'Waiting for GPS. Keep the app open with location access enabled.' });
+      : 'Waiting for GPS. Keep the app open with location access enabled.',
+      problem: error?.code === 1 ? 'permission_denied' : 'gps_unavailable' });
   };
   const onPosition = (position) => {
     if (stopped || inFlight || permissionBlocked) return;
@@ -36,7 +37,7 @@ export function startRepLocationSession({ geolocation, invoke, sessionId, onStat
       .then(() => {
         failures = 0;
         retryAt = -Infinity;
-        if (!stopped) onState({ error: '', lastPublished: timestamp });
+        if (!stopped) onState({ error: '', problem: null, lastPublished: timestamp });
       })
       .catch(error => {
         failures += 1;
@@ -49,7 +50,7 @@ export function startRepLocationSession({ geolocation, invoke, sessionId, onStat
       }).finally(() => { inFlight = null; });
   };
   const options = { enableHighAccuracy: true, timeout: 12_000, maximumAge: 0 };
-  if (!geolocation) onState({ error: 'Location sharing is unavailable on this device.' });
+  if (!geolocation) onState({ error: 'Location sharing is unavailable on this device.', problem: 'unsupported' });
   else {
     try {
       watchId = geolocation.watchPosition(onPosition, gpsError, options);

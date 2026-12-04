@@ -30,3 +30,20 @@ export function locationAgeLabel(location, now = Date.now()) {
   const minutes = Math.floor(seconds / 60);
   return minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ${minutes % 60}m ago`;
 }
+
+// Why a clocked-in rep's phone is not sending a location, as the phone reports it.
+export const LOCATION_PROBLEMS = Object.freeze(['permission_denied', 'gps_unavailable', 'unsupported']);
+// A phone repeats an unchanged problem at most this often.
+export const LOCATION_PROBLEM_REPEAT_MS = 2 * 60_000;
+
+// What a manager is told about a clocked-in rep who is not live on the map.
+export function locationProblemLabel({ status, problem, onShift, hasLocation } = {}) {
+  if (!onShift || status === 'live') return '';
+  if (problem === 'permission_denied') return 'Location is blocked on their phone. Ask them to allow location access for FirstKnock in their phone settings.';
+  if (problem === 'unsupported') return 'Their phone or browser cannot share location. Ask them to open FirstKnock in Safari or Chrome.';
+  if (problem === 'gps_unavailable') return 'Their phone cannot get a GPS fix. Location services may be off, or they are indoors.';
+  if (status === 'paused') return 'Their phone is locked or FirstKnock is closed. It updates again when they open the app.';
+  if (status === 'stale') return 'Their signal is delayed. It should catch up in a moment.';
+  if (!hasLocation) return 'No location since they clocked in. FirstKnock is not open on their phone, or location was never allowed.';
+  return '';
+}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { locationStatus, locationAgeLabel, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PUBLISH_MS, LOCATION_REPORT_MS, LOCATION_RETRY_MAX_MS, LOCATION_LIVE_MS } from '../base44/shared/repLocations.js';
+import { locationStatus, locationAgeLabel, locationProblemLabel, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PUBLISH_MS, LOCATION_REPORT_MS, LOCATION_RETRY_MAX_MS, LOCATION_LIVE_MS, LOCATION_PROBLEMS } from '../base44/shared/repLocations.js';
 import { startRepLocationSession } from '../src/lib/repLocationSession.js';
 
 const manager = { id: 'manager-a', app_role: 'manager', role: 'user' };
@@ -52,7 +52,7 @@ function harness({ caller = manager, savedUser = caller, members = [member], loc
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText.replace(/^import .*;\s*$/gm, '');
   vm.runInNewContext(code, { createClientFromRequest: () => base44, Deno: { serve: fn => { handler = fn; } },
-    locationStatus, validLocation, LOCATION_FIX_MAX_AGE_MS, Response, console });
+    locationStatus, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PROBLEMS, Response, console });
   return { writes, queries, reads, invoke: async (body = {}) => {
     const response = await handler(new Request('https://team.test/locations', { method: 'POST', body: JSON.stringify(body) }));
     return { status: response.status, data: await response.json() };
@@ -347,4 +347,59 @@ test('sharing follows the time clock: no manual switch, started only by an activ
   assert.doesNotMatch(source, /Share location|Stop sharing|Start sharing/);
   assert.match(source, /<FieldBannerClose label="Hide location notice" onClose=\{dismiss\} \/>/);
   assert.doesNotMatch(source, /dismiss[\s\S]{0,80}session\.stop|setSharing/);
+});
+
+test('a phone reports why it has no location, and the manager sees it for this shift only', async () => {
+  const locations = [];
+  const repHarness = harness({ caller: rep, savedUser: rep, locations });
+  assert.equal((await repHarness.invoke({ action: 'signal', session_id: 'session-a', problem: 'nope' })).status, 400);
+  const signal = await repHarness.invoke({ action: 'signal', session_id: 'session-a', problem: 'permission_denied' });
+  assert.equal(signal.status, 200);
+  assert.equal(locations.length, 1);
+  assert.equal(locations[0].sharing, false);
+  assert.equal(locations[0].problem, 'permission_denied');
+
+  const report = await harness({ locations }).invoke({});
+  assert.equal(report.data.reps[0].problem, 'permission_denied');
+  assert.equal(report.data.reps[0].location, null);
+  assert.match(locationProblemLabel({ status: report.data.reps[0].status, problem: 'permission_denied', onShift: true }), /blocked/);
+
+  // A location sent after the problem clears it.
+  Object.assign(locations[0], fresh({ id: locations[0].id, observed_at: new Date(Date.now() + 1000).toISOString() }));
+  assert.equal((await harness({ locations }).invoke({})).data.reps[0].problem, null);
+
+  // A problem from before this clock-in is not shown.
+  const old = [fresh({ sharing: false, problem: 'gps_unavailable', problem_at: new Date(Date.now() - 7200_000).toISOString(), observed_at: undefined })];
+  assert.equal((await harness({ locations: old }).invoke({})).data.reps[0].problem, null);
+
+  // Off the clock, a phone cannot report.
+  const offShift = harness({ caller: rep, savedUser: rep, locations: [], shifts: [] });
+  assert.equal((await offShift.invoke({ action: 'signal', session_id: 'session-a', problem: 'gps_unavailable' })).status, 409);
+});
+
+test('the location session names the problem it hit', () => {
+  const states = [];
+  let fail;
+  const geolocation = { watchPosition: (_ok, error) => { fail = error; return 1; }, clearWatch() {}, getCurrentPosition() {} };
+  startRepLocationSession({ geolocation, invoke: async () => {}, sessionId: 's', onState: state => states.push(state), setTimer: () => 1, clearTimer() {} });
+  fail({ code: 1 });
+  fail({ code: 2 });
+  assert.deepEqual(states.map(state => state.problem), ['permission_denied', 'gps_unavailable']);
+  const none = [];
+  startRepLocationSession({ geolocation: null, invoke: async () => {}, sessionId: 's', onState: state => none.push(state) });
+  assert.equal(none[0].problem, 'unsupported');
+  assert.equal(locationProblemLabel({ status: 'live', problem: 'permission_denied', onShift: true }), '');
+  assert.equal(locationProblemLabel({ status: 'offline', onShift: false }), '');
+  assert.match(locationProblemLabel({ status: 'offline', onShift: true, hasLocation: false }), /No location since they clocked in/);
+  assert.match(locationProblemLabel({ status: 'paused', onShift: true, hasLocation: true }), /locked or FirstKnock is closed/);
+  assert.ok(LOCATION_PROBLEMS.includes('unsupported'));
+});
+
+test('location diagnostics are switched on per workspace', () => {
+  const sharing = fs.readFileSync('src/components/team/RepLocationSharing.jsx', 'utf8');
+  assert.match(sharing, /sharing && accountHasFeature\(user, WORKSPACE_FEATURE\.LOCATION_DIAGNOSTICS\)/);
+  assert.match(sharing, /action: 'signal'/);
+  assert.match(sharing, /\{!blocked && <FieldBannerClose/);
+  const map = fs.readFileSync('src/components/team/ActiveRepLocations.jsx', 'utf8');
+  assert.match(map, /useWorkspaceFeature\(WORKSPACE_FEATURE\.LOCATION_DIAGNOSTICS\)/);
 });

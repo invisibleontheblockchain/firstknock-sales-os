@@ -1,5 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
-import { locationStatus, validLocation, LOCATION_FIX_MAX_AGE_MS } from '../../shared/repLocations.js';
+import { locationStatus, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PROBLEMS } from '../../shared/repLocations.js';
 
 const normalized = (value) => String(value || '').trim().toLowerCase();
 const asArray = (value) => Array.isArray(value) ? value : value?.items || [];
@@ -39,7 +39,7 @@ Deno.serve(async (req) => {
         if (!body || typeof body !== 'object' || Array.isArray(body)) throw new LocationError(400, 'Invalid request.');
         const managesTeam = isManager(user);
         const action = body.action || 'report';
-        if (!['report', 'publish', 'stop'].includes(action)) throw new LocationError(400, 'Unknown location action.');
+        if (!['report', 'publish', 'stop', 'signal'].includes(action)) throw new LocationError(400, 'Unknown location action.');
         if (action === 'report' && !managesTeam) throw new LocationError(403, 'Only managers can view rep locations.');
         if (action !== 'report' && (managesTeam || normalized(user.app_role || user.data?.app_role) !== 'rep')) {
             throw new LocationError(403, 'Only active team reps can share a location.');
@@ -67,7 +67,7 @@ Deno.serve(async (req) => {
 
         if (action === 'report') {
             const locations = (await allPages(service.RepLocation, { manager_id: managerId }, '-received_at',
-                ['id', 'manager_id', 'member_id', 'rep_user_id', 'sharing', 'lat', 'lng', 'accuracy', 'observed_at', 'received_at']))
+                ['id', 'manager_id', 'member_id', 'rep_user_id', 'sharing', 'lat', 'lng', 'accuracy', 'observed_at', 'received_at', 'problem', 'problem_at']))
                 .filter(l => l.manager_id === managerId)
                 .sort((a, b) => Date.parse(b.received_at) - Date.parse(a.received_at));
             const latestByRep = new Map();
@@ -82,12 +82,17 @@ Deno.serve(async (req) => {
                 // this clock-in, a rep has no location to show.
                 const latest = shift && Date.parse(found?.observed_at) >= Date.parse(shift.clock_in_at) ? found : null;
                 const status = locationStatus(latest, now, !!shift);
+                // The phone's own account of why it is not sending: only from this
+                // shift, and only when newer than the last location it sent.
+                const problemAt = Date.parse(found?.problem_at);
+                const problem = shift && LOCATION_PROBLEMS.includes(found?.problem) && problemAt >= Date.parse(shift.clock_in_at)
+                    && !(Date.parse(found?.observed_at) > problemAt) ? found.problem : null;
                 // Expired or stopped locations never expose coordinates to the UI.
                 const location = status === 'offline' ? null : {
                     lat: latest.lat, lng: latest.lng, accuracy: latest.accuracy, observed_at: latest.observed_at, sharing: true,
                 };
                 return { member_id: member.id, user_id: member.user_id, name: member.name || 'Rep', color: member.color,
-                    invite_code: member.invite_code, status, location, on_shift: !!shift, clock_in_at: shift?.clock_in_at || null };
+                    invite_code: member.invite_code, status, location, on_shift: !!shift, clock_in_at: shift?.clock_in_at || null, problem };
             });
             return Response.json({ success: true, manager_id: managerId, reps, server_time: new Date(now).toISOString() });
         }
@@ -96,6 +101,20 @@ Deno.serve(async (req) => {
         if (!member) throw new LocationError(403, 'An active team membership is required.');
         if (typeof body.session_id !== 'string' || !body.session_id.trim() || body.session_id.length > 100) {
             throw new LocationError(400, 'A location sharing session is required.');
+        }
+        if (action === 'signal') {
+            // The phone could not get a location; record why, for the manager.
+            if (!LOCATION_PROBLEMS.includes(body.problem)) throw new LocationError(400, 'Unknown location problem.');
+            const shift = activeShift(member);
+            if (!shift) throw new LocationError(409, 'Clock in to share your location.');
+            const records = asArray(await service.RepLocation.filter({ manager_id: managerId, member_id: member.id,
+                rep_user_id: user.id }, '-received_at', 1, 0));
+            const latest = records.find(l => l.manager_id === managerId && l.member_id === member.id && l.rep_user_id === user.id);
+            const stamp = new Date(now).toISOString();
+            if (latest) await service.RepLocation.update(latest.id, { problem: body.problem, problem_at: stamp });
+            else await service.RepLocation.create({ manager_id: managerId, member_id: member.id, rep_user_id: user.id,
+                session_id: body.session_id, shift_id: shift.id, sharing: false, problem: body.problem, problem_at: stamp, received_at: stamp });
+            return Response.json({ success: true });
         }
         if (action === 'stop') {
             await service.RepLocation.updateMany({ manager_id: managerId, member_id: member.id, rep_user_id: user.id,

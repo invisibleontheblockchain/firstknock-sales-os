@@ -85,7 +85,10 @@ test('both top notices offer an X that only hides them', () => {
   const mileage = readFileSync(new URL('../src/components/team/AutoDrivingTracking.jsx', import.meta.url), 'utf8');
   const session = readFileSync(new URL('../src/lib/repLocationSession.js', import.meta.url), 'utf8');
   assert.match(location, /useFieldBannerDismissal\('location', userId,/);
-  assert.match(location, /if \(!eligible \|\| dismissed\) return null;/);
+  // Closing hides the notice, except while location is blocked on the phone in a
+  // workspace with location diagnostics: the manager cannot see that rep.
+  assert.match(location, /if \(!eligible \|\| \(dismissed && !blocked\)\) return null;/);
+  assert.match(location, /const blocked = !!reportProblems && state\?\.problem === 'permission_denied';/);
   assert.match(mileage, /useFieldBannerDismissal\('mileage', context\?\.userId,/);
   assert.match(mileage, /<FieldBannerClose label="Hide mileage notice" onClose=\{dismiss\} \/>/);
   assert.match(mileage, /if \(!context\?\.eligible \|\| dismissed\) return null;/);
