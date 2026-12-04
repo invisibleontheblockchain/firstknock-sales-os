@@ -2,6 +2,7 @@ import { createManagedRoute } from '../../lib/createManagedRoute.js';
 import { optimizeImportedRoute } from './optimizeImportedRoute.js';
 import { importHashAliases, mergeImportedStops, validCoordinates } from './propertyImportData.js';
 import { orderRouteProperties } from '../logic/routeHydrationCore.js';
+import { newestUploadFirst, stopUploadedAt, withStopsAdded } from '../../lib/routeUploadAge.js';
 
 function assertUser(user) {
   if (!user?.id || !user?.email) throw new Error('Sign in before importing properties.');
@@ -33,6 +34,9 @@ export function routeDistanceMiles(properties) {
 export async function savePropertyImport(importBatch, {
   client, user, routeId = null, loadRouteProperties, optimize,
   saveLocal = async () => {}, onProgress = () => {}, persistProperties, optimizeRoad, optimizeBeta, completeGenerated, bindGenerated, createRoute = null,
+  // Workspaces that work the newest upload first: record when each stop was
+  // added, and put today's upload ahead of older stops on the route.
+  uploadOrder = false,
 }) {
   assertUser(user);
   if (!importBatch?.properties?.length) throw new Error('There are no properties to import.');
@@ -123,10 +127,31 @@ export async function savePropertyImport(importBatch, {
       ].includes(key)) delete metadata[key];
     }
     if (metadata.source === 'optimizeRouteRoadMatrix') delete metadata.source;
+    let orderMetadata = optimization.metadata;
+    let distance = optimization.distance;
+    if (uploadOrder) {
+      metadata.stop_added_at = withStopsAdded(latest.metadata?.stop_added_at, persisted.map(property => property.address_hash), importRecord.imported_at);
+      const timed = { ...latest, metadata };
+      // A stop may sit on the route under its older (legacy) hash.
+      const byHash = new Map();
+      for (const property of allProperties) {
+        [property.address_hash, property.legacy_hash].filter(Boolean).forEach(hash => byHash.set(String(hash), property));
+      }
+      const uploadedAt = new Map(propertyHashes.map(hash => [hash, byHash.has(String(hash)) ? stopUploadedAt(timed, byHash.get(String(hash))) : null]));
+      const ordered = newestUploadFirst(propertyHashes, uploadedAt);
+      if (ordered.some((hash, index) => hash !== propertyHashes[index])) {
+        // Each upload keeps the optimizer's walking order within itself, but the
+        // optimizer's road measurements describe its own sequence, not this one.
+        propertyHashes = ordered;
+        orderMetadata = { upload_order: 'newest_first' };
+        distance = routeDistanceMiles(ordered.map(hash => byHash.get(String(hash))).filter(Boolean));
+        optimization = { ...optimization, uploadOrdered: true };
+      }
+    }
     const update = {
       property_hashes: propertyHashes,
-      metrics: { ...latest.metrics, house_count: propertyHashes.length, distance: Math.round(optimization.distance * 100) / 100 },
-      metadata: { ...metadata, ...optimization.metadata, imports: [...(latest.metadata?.imports || []), importRecord] },
+      metrics: { ...latest.metrics, house_count: propertyHashes.length, distance: Math.round(distance * 100) / 100 },
+      metadata: { ...metadata, ...orderMetadata, imports: [...(latest.metadata?.imports || []), importRecord] },
     };
     // Keep name, assignment, status, visit history, and origin bounds untouched.
     savedRoute = { ...latest, ...await client.entities.SavedRoute.update(route.id, update), ...update };
@@ -138,7 +163,10 @@ export async function savePropertyImport(importBatch, {
       metrics: { house_count: propertyHashes.length, distance: routeDistanceMiles(allProperties), score: 100 },
       manager_id: user.team_manager_id || user.data?.team_manager_id || user.id,
       assigned_to: user.id, assigned_to_name: user.full_name || 'Me',
-      metadata: { source: 'csv_import', file_name: importBatch.fileName, imports: [importRecord] },
+      metadata: {
+        source: 'csv_import', file_name: importBatch.fileName, imports: [importRecord],
+        ...(uploadOrder ? { stop_added_at: withStopsAdded({}, propertyHashes, importRecord.imported_at) } : {}),
+      },
     };
     if (completeGenerated) [payload] = await completeGenerated([payload], allProperties, { client, entryPoint: 'csv_import_new' });
     propertyHashes = payload.property_hashes;

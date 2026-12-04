@@ -6,6 +6,7 @@ import { isNewConstruction } from '@/lib/newConstruction';
 import NewBuildBadge from '@/components/rep/NewBuildBadge';
 import { formatRunRouteAge, outcomeBorder, outcomeColor, outcomeTint } from '@/components/logic/outcomeStatus';
 import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
+import { uploadAgeLabel } from '@/lib/routeUploadAge';
 
 const formatMoney = (value) => {
   const n = Number(value);
@@ -154,6 +155,11 @@ function PropertyCard({
                         {age &&
             <span className="text-[9px] font-black text-[#39FF4A] shrink-0 rounded-full bg-[#2EEB57]/10 border border-[#2EEB57]/20 px-1.5 py-0.5 tracking-wide">
                                 {formatRunRouteAge(age)}
+                            </span>
+            }
+                        {property.uploaded_age_days != null &&
+            <span className={`text-[9px] font-black shrink-0 rounded-full border px-1.5 py-0.5 tracking-wide ${property.uploaded_age_days === 0 ? 'text-sky-300 bg-sky-400/10 border-sky-400/30' : 'text-white/55 bg-white/[0.04] border-white/10'}`}>
+                                {uploadAgeLabel(property.uploaded_age_days)}
                             </span>
             }
                         <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full shrink-0 tracking-wide border"
