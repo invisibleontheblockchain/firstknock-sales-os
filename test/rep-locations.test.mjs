@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { locationStatus, locationAgeLabel, locationProblemLabel, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PUBLISH_MS, LOCATION_REPORT_MS, LOCATION_RETRY_MAX_MS, LOCATION_LIVE_MS, LOCATION_PROBLEMS } from '../base44/shared/repLocations.js';
 import { startRepLocationSession } from '../src/lib/repLocationSession.js';
+import { WORKSPACE_FEATURE, workspaceHasFeature } from '../base44/shared/workspaceFeatures.js';
 
 const manager = { id: 'manager-a', app_role: 'manager', role: 'user' };
 const rep = { id: 'rep-a', app_role: 'rep', role: 'user', team_manager_id: manager.id };
@@ -16,7 +17,9 @@ const fresh = (overrides = {}) => ({ id: 'location-a', manager_id: manager.id, m
   session_id: 'session-a', sharing: true, lat: 33.4, lng: -112, accuracy: 12,
   observed_at: new Date().toISOString(), received_at: new Date().toISOString(), ...overrides });
 
-function harness({ caller = manager, savedUser = caller, members = [member], locations = [], shifts = [shift], ignoreScope = false } = {}) {
+function harness({ caller = manager, savedUser = caller, members = [member], locations = [], shifts = [shift], ignoreScope = false, diagnostics = true } = {}) {
+  // The test manager stands in for a workspace with location diagnostics on.
+  const diagnosticsFor = (managerId, feature) => (diagnostics && managerId === manager.id) || workspaceHasFeature(managerId, feature);
   const writes = [];
   const queries = [];
   const reads = [];
@@ -52,7 +55,7 @@ function harness({ caller = manager, savedUser = caller, members = [member], loc
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText.replace(/^import .*;\s*$/gm, '');
   vm.runInNewContext(code, { createClientFromRequest: () => base44, Deno: { serve: fn => { handler = fn; } },
-    locationStatus, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PROBLEMS, Response, console });
+    locationStatus, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PROBLEMS, WORKSPACE_FEATURE, workspaceHasFeature: diagnosticsFor, Response, console });
   return { writes, queries, reads, invoke: async (body = {}) => {
     const response = await handler(new Request('https://team.test/locations', { method: 'POST', body: JSON.stringify(body) }));
     return { status: response.status, data: await response.json() };
@@ -371,6 +374,10 @@ test('a phone reports why it has no location, and the manager sees it for this s
   // A problem from before this clock-in is not shown.
   const old = [fresh({ sharing: false, problem: 'gps_unavailable', problem_at: new Date(Date.now() - 7200_000).toISOString(), observed_at: undefined })];
   assert.equal((await harness({ locations: old }).invoke({})).data.reps[0].problem, null);
+
+  // A workspace without location diagnostics does not take signals.
+  const off = harness({ caller: rep, savedUser: rep, locations: [], diagnostics: false });
+  assert.equal((await off.invoke({ action: 'signal', session_id: 'session-a', problem: 'gps_unavailable' })).status, 403);
 
   // Off the clock, a phone cannot report.
   const offShift = harness({ caller: rep, savedUser: rep, locations: [], shifts: [] });

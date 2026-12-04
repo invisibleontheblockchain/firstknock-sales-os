@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 import { locationStatus, validLocation, LOCATION_FIX_MAX_AGE_MS, LOCATION_PROBLEMS } from '../../shared/repLocations.js';
+import { WORKSPACE_FEATURE, workspaceHasFeature } from '../../shared/workspaceFeatures.js';
 
 const normalized = (value) => String(value || '').trim().toLowerCase();
 const asArray = (value) => Array.isArray(value) ? value : value?.items || [];
@@ -104,6 +105,10 @@ Deno.serve(async (req) => {
         }
         if (action === 'signal') {
             // The phone could not get a location; record why, for the manager.
+            // Only workspaces with location diagnostics switched on take these.
+            if (!workspaceHasFeature(managerId, WORKSPACE_FEATURE.LOCATION_DIAGNOSTICS)) {
+                throw new LocationError(403, 'Location diagnostics are not turned on for this team.');
+            }
             if (!LOCATION_PROBLEMS.includes(body.problem)) throw new LocationError(400, 'Unknown location problem.');
             const shift = activeShift(member);
             if (!shift) throw new LocationError(409, 'Clock in to share your location.');
