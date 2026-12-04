@@ -5,7 +5,8 @@ import { LocateFixed, MapPin, RefreshCw, Radio } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 import { base44 } from '@/api/base44Client';
 import BaseMapTiles from '@/components/map/BaseMapTiles';
-import { locationStatus, locationAgeLabel, LOCATION_REPORT_MS, LOCATION_RETRY_MAX_MS } from '../../../base44/shared/repLocations';
+import { locationStatus, locationAgeLabel, locationProblemLabel, LOCATION_REPORT_MS, LOCATION_RETRY_MAX_MS } from '../../../base44/shared/repLocations';
+import { WORKSPACE_FEATURE, useWorkspaceFeature } from '@/lib/workspaceFeatures';
 
 const COLORS = ['#FFD700', '#38bdf8', '#a78bfa', '#fb923c', '#f472b6', '#2dd4bf'];
 const STATUS_ORDER = { live: 0, stale: 1, paused: 2, offline: 3 };
@@ -38,6 +39,8 @@ export default function ActiveRepLocations({ managerId, activeTeamCode = 'all' }
   const [selectedId, setSelectedId] = useState(null);
   const [fitVersion, setFitVersion] = useState(0);
   const [showStale, setShowStale] = useState(true);
+  // Workspaces with location diagnostics see why a clocked-in rep is missing.
+  const explainGaps = useWorkspaceFeature(WORKSPACE_FEATURE.LOCATION_DIAGNOSTICS);
   useEffect(() => {
     setSelectedId(null);
     setFitVersion(value => value + 1);
@@ -73,6 +76,9 @@ export default function ActiveRepLocations({ managerId, activeTeamCode = 'all' }
   const staleCount = reps.filter(rep => rep.status === 'stale').length;
   const pausedCount = reps.filter(rep => rep.status === 'paused').length;
   const offShiftCount = reps.filter(rep => !rep.on_shift).length;
+  const gapReason = (rep) => (explainGaps ? locationProblemLabel({ status: rep.status, problem: rep.problem, onShift: rep.on_shift, hasLocation: !!rep.location }) : '');
+  const missingReps = explainGaps ? reps.filter(rep => rep.on_shift && rep.status !== 'live') : [];
+  const blockedCount = missingReps.filter(rep => rep.problem === 'permission_denied').length;
 
   return (
     <section className="space-y-4 rounded-2xl border border-gray-800 bg-[#111] p-3 text-white md:p-5">
@@ -92,6 +98,10 @@ export default function ActiveRepLocations({ managerId, activeTeamCode = 'all' }
       {error && <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
         {error?.response?.data?.error || error.message || 'Unable to refresh rep locations.'} Use refresh to retry. Displayed locations may be out of date.
       </p>}
+      {missingReps.length > 0 && <div role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+        <p className="font-bold">{missingReps.length} clocked-in rep{missingReps.length === 1 ? ' is' : 's are'} not showing live{blockedCount ? ` · ${blockedCount} with location blocked on their phone` : ''}.</p>
+        <p className="mt-1 text-amber-100/70">FirstKnock can only send a rep&apos;s location while it is open on their phone with location allowed. Each rep below says why they are missing.</p>
+      </div>}
       <label className="flex items-center gap-2 text-xs text-gray-400"><input type="checkbox" checked={showStale} onChange={event => setShowStale(event.target.checked)} />Show last known locations for delayed and paused reps</label>
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="relative isolate h-[380px] overflow-hidden rounded-xl border border-gray-800 md:h-[520px]">
@@ -128,6 +138,7 @@ export default function ActiveRepLocations({ managerId, activeTeamCode = 'all' }
               <span className={`shrink-0 text-[10px] font-bold ${rep.status === 'live' ? 'text-green-400' : rep.status === 'stale' ? 'text-amber-400' : rep.status === 'paused' ? 'text-orange-300' : 'text-gray-500'}`}>{STATUS_LABEL[rep.status] || (rep.on_shift ? 'NO SIGNAL' : 'OFF THE CLOCK')}</span></div>
             <p className="mt-1 text-xs text-gray-400">{rep.location ? `${rep.status === 'paused' ? 'Phone locked or app closed · last seen ' : ''}${locationAgeLabel(rep.location, now + serverOffset)} · ±${Math.round(rep.location.accuracy || 0)}m`
               : rep.on_shift ? 'Clocked in · waiting for GPS from their phone' : 'Not clocked in'}</p>
+            {gapReason(rep) && <p className={`mt-1 text-[11px] ${rep.problem === 'permission_denied' ? 'font-semibold text-red-300' : 'text-amber-200/80'}`}>{gapReason(rep)}</p>}
             {selectedId === rep.member_id && <p className="mt-1 text-[10px] text-yellow-400">Following this rep on the map</p>}
           </button>)}
           {!isPending && !error && !reps.length && <p className="p-3 text-xs text-gray-500">No active reps in this team. Add reps from the Roster tab.</p>}
