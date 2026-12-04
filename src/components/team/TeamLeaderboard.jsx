@@ -5,9 +5,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Trophy, Flame, Target } from 'lucide-react';
 import { AreaChart, Area, ResponsiveContainer } from 'recharts';
 import { useTeamLeaderboard } from '@/lib/useTeamLeaderboard';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 export default function TeamLeaderboard({ members, currentUser, onSelectRep }) {
     const [period, setPeriod] = useState('today'); // Reset to Today on each opening.
+    const { wins } = useOutcomeVocabulary();
 
     const { data: rankedMembers = [], isLoading, isError, refetch } = useTeamLeaderboard(currentUser, period);
     const leaderboardData = useMemo(
@@ -23,8 +25,8 @@ export default function TeamLeaderboard({ members, currentUser, onSelectRep }) {
         >
             <div className="flex items-center gap-2 md:gap-3 min-w-0">
                 <div className={`w-5 h-5 md:w-6 md:h-6 flex items-center justify-center rounded-full font-bold text-[10px] md:text-xs shrink-0 ${
-                    rank === 1 ? 'bg-yellow-500 text-black' : 
-                    rank === 2 ? 'bg-gray-400 text-black' : 
+                    rank === 1 ? 'bg-yellow-500 text-black' :
+                    rank === 2 ? 'bg-gray-400 text-black' :
                     rank === 3 ? 'bg-orange-700 text-white' : 'bg-gray-800 text-gray-400'
                 }`}>
                     {rank}
@@ -43,7 +45,7 @@ export default function TeamLeaderboard({ members, currentUser, onSelectRep }) {
                     {type === 'conversion' && `${rep.metrics.conversion.toFixed(1)}%`}
                 </p>
                 {type === 'conversion' && (
-                    <p className="text-[9px] md:text-[10px] text-gray-500">{rep.metrics.sales} sales / {rep.metrics.knocks} doors</p>
+                    <p className="text-[9px] md:text-[10px] text-gray-500">{rep.metrics.sales} {wins.toLowerCase()} / {rep.metrics.knocks} doors</p>
                 )}
                 <div className="h-5 w-16 md:h-6 md:w-20">
                     <ResponsiveContainer width="100%" height="100%">
@@ -91,9 +93,9 @@ export default function TeamLeaderboard({ members, currentUser, onSelectRep }) {
                 <Tabs defaultValue="sales" className="w-full">
                     <TabsList className="w-full bg-[#1F1F1F] mb-4">
                         <TabsTrigger value="sales" className="flex-1 text-xs">
-                            <Flame className="w-3 h-3 mr-1" /> Sales
+                            <Flame className="w-3 h-3 mr-1" /> {wins}
                         </TabsTrigger>
-                        <TabsTrigger value="conversion" className="flex-1 text-xs" title="Sales divided by doors knocked">
+                        <TabsTrigger value="conversion" className="flex-1 text-xs" title={`${wins} divided by doors knocked`}>
                             <Target className="w-3 h-3 mr-1" /> Conv. %
                         </TabsTrigger>
                     </TabsList>
@@ -103,7 +105,7 @@ export default function TeamLeaderboard({ members, currentUser, onSelectRep }) {
                             <MetricCard key={rep.id} rank={idx + 1} rep={rep} type="sales" />
                         ))}
                     </TabsContent>
-                    
+
                     <TabsContent value="conversion">
                         {[...leaderboardData].sort((a,b) => b.metrics.conversion - a.metrics.conversion).map((rep, idx) => (
                             <MetricCard key={rep.id} rank={idx + 1} rep={rep} type="conversion" />

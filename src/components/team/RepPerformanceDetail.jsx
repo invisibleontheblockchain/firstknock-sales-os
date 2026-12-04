@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { 
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
+import {
     LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, Legend
 } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,14 +21,15 @@ const BRAND = {
 };
 
 export default function RepPerformanceDetail({ member, performance, metricsLoading, teamAverage, onClose, routes = [] }) {
-    
+    const { wins } = useOutcomeVocabulary();
+
     // 1. Coaching Tips Query
     const { data: coaching, isLoading: tipsLoading } = useQuery({
         queryKey: ['coachingTips', member.id],
         queryFn: async () => {
-            const res = await base44.functions.invoke('generateCoachingTips', { 
-                repEmail: member.email, 
-                repName: member.name 
+            const res = await base44.functions.invoke('generateCoachingTips', {
+                repEmail: member.email,
+                repName: member.name
             });
             return res.data;
         },
@@ -98,7 +100,7 @@ export default function RepPerformanceDetail({ member, performance, metricsLoadi
                             <Award className="w-4 h-4 md:w-6 md:h-6" />
                         </div>
                         <div className="min-w-0">
-                            <p className="text-[9px] md:text-sm text-gray-400 truncate">Sales</p>
+                            <p className="text-[9px] md:text-sm text-gray-400 truncate">{wins}</p>
                             <p className="text-lg md:text-2xl font-bold text-white">{myStats?.sales ?? '—'}</p>
                         </div>
                     </CardContent>
@@ -183,7 +185,7 @@ export default function RepPerformanceDetail({ member, performance, metricsLoadi
                                 tickMargin={2}
                                 tickFormatter={(value) => `${value}%`}
                             />
-                            <ReTooltip 
+                            <ReTooltip
                                 contentStyle={{ backgroundColor: '#000', border: '1px solid #333', fontSize: '12px' }}
                                 labelStyle={{ color: '#fff' }}
                                 formatter={(value, name) => [name === 'Conv %' ? `${value}%` : value, name]}

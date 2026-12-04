@@ -1,9 +1,11 @@
 import React, { useMemo } from 'react';
-import { Activity, Phone, Route, TrendingUp, Users, DollarSign } from 'lucide-react';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
+import { Activity, CalendarCheck, Phone, Route, TrendingUp, Users, DollarSign } from 'lucide-react';
 import { getActiveTeamSize } from '@/lib/teamRoster';
 
 // The active-route count waits for routesReady; the rest of the summary does not.
 export default function TeamAnalyticsSummary({ members, allTime, recent, routes = [], routesReady = true, routesFailed = false }) {
+  const { appointmentSetting } = useOutcomeVocabulary();
   const stats = useMemo(() => {
     const totals = recent?.totals;
     const activeReps = recent?.rows?.filter((row) => row.metrics.knocks > 0).length;
@@ -18,6 +20,7 @@ export default function TeamAnalyticsSummary({ members, allTime, recent, routes 
       conversion: totals ? Math.round(totals.conversion || 0) : undefined,
       activeRoutes,
       totalRevenue: allTime?.totals?.revenue,
+      sets: totals?.sales,
     };
   }, [members, allTime, recent, routes, routesReady]);
 
@@ -28,7 +31,11 @@ export default function TeamAnalyticsSummary({ members, allTime, recent, routes 
     { label: 'Team Size', value: stats.teamSize, sub: 'manager + reps', icon: Users, color: 'text-white' },
     { label: 'Active Reps', value: stats.activeReps ?? '—', sub: 'worked in last 7d', icon: Activity, color: 'text-cyan-400' },
     { label: '7D Knocks', value: stats.knocks ?? '—', sub: 'last 7 calendar days', icon: TrendingUp, color: 'text-yellow-400' },
-    { label: 'Revenue', value: revenueDisplay, sub: 'all-time sales', icon: DollarSign, color: 'text-green-400' },
+    // An appointment-setting team records no sale amounts, so revenue would
+    // always read $0; it sees its sets instead.
+    appointmentSetting
+      ? { label: '7D Sets', value: stats.sets ?? '—', sub: 'last 7 calendar days', icon: CalendarCheck, color: 'text-green-400' }
+      : { label: 'Revenue', value: revenueDisplay, sub: 'all-time sales', icon: DollarSign, color: 'text-green-400' },
     { label: '7D Contact Rate', value: stats.contactRate === undefined ? '—' : `${stats.contactRate}%`, sub: 'last 7 calendar days', icon: Phone, color: 'text-orange-400' },
     { label: 'Active Routes', value: stats.activeRoutes ?? (routesFailed ? '—' : '…'), sub: stats.conversion === undefined ? 'activity loading' : `${stats.conversion}% 7d conversion`, icon: Route, color: 'text-purple-400' },
   ];

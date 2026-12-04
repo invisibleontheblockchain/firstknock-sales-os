@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 const LABELS = {
   SOLD: { label: 'Sold', color: '#22c55e' },
@@ -13,15 +14,17 @@ const LABELS = {
 };
 
 export default function TeamOutcomeBreakdown({ counts }) {
+  const { appointmentSetting, label: outcomeLabel } = useOutcomeVocabulary();
   const items = useMemo(() => {
     return Object.entries(LABELS)
       .map(([key, config]) => ({
         ...config,
+        ...(appointmentSetting && key === 'SOLD' ? { label: outcomeLabel('SOLD') } : {}),
         value: counts?.[key] || 0,
       }))
       .filter((item) => item.value > 0)
       .sort((a, b) => b.value - a.value);
-  }, [counts]);
+  }, [counts, appointmentSetting, outcomeLabel]);
 
   const max = items[0]?.value || 1;
 

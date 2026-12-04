@@ -26,6 +26,9 @@ import TeamAnalyticsSummary from '@/components/analytics/team/TeamAnalyticsSumma
 import TeamActivityTrend from '@/components/analytics/team/TeamActivityTrend';
 import TeamOutcomeBreakdown from '@/components/analytics/team/TeamOutcomeBreakdown';
 import UserActivityHeatmap from '@/components/analytics/team/UserActivityHeatmap';
+import TeamDayBreakdown from '@/components/analytics/team/TeamDayBreakdown';
+import TeamTvLeaderboard from '@/components/team/TeamTvLeaderboard';
+import { WORKSPACE_FEATURE, accountHasFeature } from '@/lib/workspaceFeatures';
 import { getManagerIdForAccount, hasUnlimitedTeamAccess, isManagerAccount, isOwnerAccount, isRepAccount } from '@/lib/roles';
 import { withReadDeadline } from '@/lib/readRequest';
 import { subscribeToTeamUpdates, TEAM_ROUTE_FIELDS } from '@/lib/teamQueryLoading';
@@ -107,6 +110,8 @@ export default function AdminTeam() {
     const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
     const [newTeamName, setNewTeamName] = useState('');
     const [isRoleSwitchOpen, setIsRoleSwitchOpen] = useState(false);
+    // ?tv=1 opens straight into the TV leaderboard, so a TV browser can keep it bookmarked.
+    const [showTv, setShowTv] = useState(() => new URLSearchParams(window.location.search).get('tv') === '1');
 
     // --- Queries ---
     const { data: user, isLoading: userLoading } = useQuery({
@@ -119,6 +124,8 @@ export default function AdminTeam() {
     const canManageTeam = isManagerAccount(user);
     const hasOwnerAccess = hasUnlimitedTeamAccess(user);
     const managerId = getManagerIdForAccount(user);
+    const showDayBreakdown = canManageTeam && accountHasFeature(user, WORKSPACE_FEATURE.DAILY_BREAKDOWN);
+    const canShowTv = canManageTeam && accountHasFeature(user, WORKSPACE_FEATURE.TV_LEADERBOARD);
 
     useEffect(() => {
         if (isRepView && (activeTab === 'logistics' || activeTab === 'access' || activeTab === 'bases' || activeTab === 'locations')) {
@@ -934,6 +941,10 @@ export default function AdminTeam() {
                         ) : (
                             <TeamDataState failed={performanceFailed} onRetry={() => refetchPerformance()} />
                         )}
+                        {showDayBreakdown && (
+                            <TeamDayBreakdown members={activityMembers} currentUser={user}
+                                onOpenTv={canShowTv ? () => setShowTv(true) : undefined} />
+                        )}
                         {canManageTeam && (
                             <UserActivityHeatmap
                                 members={filteredTeamMembers}
@@ -1275,6 +1286,9 @@ export default function AdminTeam() {
                     onCancel={() => setPendingAssignment(null)}
                     onConfirm={assignment => assignRouteMutation.mutateAsync(assignment)}
                 />}
+                {showTv && canShowTv && (
+                    <TeamTvLeaderboard members={activityMembers} currentUser={user} onClose={() => setShowTv(false)} />
+                )}
             </div>
         </div>
     );
