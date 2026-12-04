@@ -25,8 +25,8 @@ export default function TeamLeaderboard({ members, currentUser, onSelectRep }) {
         >
             <div className="flex items-center gap-2 md:gap-3 min-w-0">
                 <div className={`w-5 h-5 md:w-6 md:h-6 flex items-center justify-center rounded-full font-bold text-[10px] md:text-xs shrink-0 ${
-                    rank === 1 ? 'bg-yellow-500 text-black' : 
-                    rank === 2 ? 'bg-gray-400 text-black' : 
+                    rank === 1 ? 'bg-yellow-500 text-black' :
+                    rank === 2 ? 'bg-gray-400 text-black' :
                     rank === 3 ? 'bg-orange-700 text-white' : 'bg-gray-800 text-gray-400'
                 }`}>
                     {rank}
@@ -105,7 +105,7 @@ export default function TeamLeaderboard({ members, currentUser, onSelectRep }) {
                             <MetricCard key={rep.id} rank={idx + 1} rep={rep} type="sales" />
                         ))}
                     </TabsContent>
-                    
+
                     <TabsContent value="conversion">
                         {[...leaderboardData].sort((a,b) => b.metrics.conversion - a.metrics.conversion).map((rep, idx) => (
                             <MetricCard key={rep.id} rank={idx + 1} rep={rep} type="conversion" />
