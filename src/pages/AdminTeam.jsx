@@ -28,6 +28,7 @@ import TeamOutcomeBreakdown from '@/components/analytics/team/TeamOutcomeBreakdo
 import UserActivityHeatmap from '@/components/analytics/team/UserActivityHeatmap';
 import TeamDayBreakdown from '@/components/analytics/team/TeamDayBreakdown';
 import TeamTvLeaderboard from '@/components/team/TeamTvLeaderboard';
+import TeamReportsTab from '@/components/team/TeamReportsTab';
 import { WORKSPACE_FEATURE, accountHasFeature } from '@/lib/workspaceFeatures';
 import { getManagerIdForAccount, hasUnlimitedTeamAccess, isManagerAccount, isOwnerAccount, isRepAccount } from '@/lib/roles';
 import { withReadDeadline } from '@/lib/readRequest';
@@ -126,9 +127,10 @@ export default function AdminTeam() {
     const managerId = getManagerIdForAccount(user);
     const showDayBreakdown = canManageTeam && accountHasFeature(user, WORKSPACE_FEATURE.DAILY_BREAKDOWN);
     const canShowTv = canManageTeam && accountHasFeature(user, WORKSPACE_FEATURE.TV_LEADERBOARD);
+    const showReports = canManageTeam && accountHasFeature(user, WORKSPACE_FEATURE.TEAM_REPORTS);
 
     useEffect(() => {
-        if (isRepView && (activeTab === 'logistics' || activeTab === 'access' || activeTab === 'bases' || activeTab === 'locations')) {
+        if (isRepView && (activeTab === 'logistics' || activeTab === 'access' || activeTab === 'bases' || activeTab === 'locations' || activeTab === 'reports')) {
             setActiveTab('analytics');
         }
     }, [isRepView, activeTab]);
@@ -914,10 +916,14 @@ export default function AdminTeam() {
                         <TabsTrigger value="driving" className="flex-1 md:flex-none h-full px-2 md:px-6 data-[state=active]:bg-yellow-500 data-[state=active]:text-black font-bold text-[10px] md:text-xs uppercase tracking-wide">Driving</TabsTrigger>
                         <TabsTrigger value="time-clock" className="flex-none h-full px-3 md:px-6 data-[state=active]:bg-yellow-500 data-[state=active]:text-black font-bold text-[10px] md:text-xs uppercase tracking-wide">Time Clock</TabsTrigger>
                         {canManageTeam && <TabsTrigger value="locations" className="flex-none h-full px-3 md:px-6 data-[state=active]:bg-yellow-500 data-[state=active]:text-black font-bold text-[10px] md:text-xs uppercase tracking-wide">Active Rep Locations</TabsTrigger>}
+                        {showReports && <TabsTrigger value="reports" className="flex-none h-full px-3 md:px-6 data-[state=active]:bg-yellow-500 data-[state=active]:text-black font-bold text-[10px] md:text-xs uppercase tracking-wide">Reports</TabsTrigger>}
                     </TabsList>
 
                     {canManageTeam && <TabsContent value="bases" className="space-y-4">
                         <RepBasesTab members={filteredTeamMembers} managerId={managerId} />
+                    </TabsContent>}
+                    {showReports && <TabsContent value="reports">
+                        <TeamReportsTab managerId={managerId} />
                     </TabsContent>}
                     {canManageTeam && <TabsContent value="locations">
                         <ActiveRepLocations managerId={managerId} activeTeamCode={activeTeamCode} />
