@@ -178,7 +178,8 @@ test('Analytics exposes an all-pages Sales Manager with update, correction, and 
   const editor = readSource('src/components/analytics/SalesEditor.jsx');
   const adminTeam = readSource('src/pages/AdminTeam.jsx');
 
-  assert.match(list, /\{ id: 'sales', label: 'Sales', icon: DollarSign \}/);
+  assert.match(list, /\{ id: 'sales', label: wins, icon: DollarSign \}/);
+  assert.match(list, /const \{ wins \} = useOutcomeVocabulary\(\);/);
   assert.match(list, /queryKey: \['salesManagerLogs'/);
   assert.match(list, /fetchAllAnalyticsPages/);
   assert.match(list, /parsed_status: 'SOLD'/);

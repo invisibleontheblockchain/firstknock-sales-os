@@ -9,11 +9,11 @@ const PAGE = 5000;
 const MAX_PAGES = 60;
 const BATCH = 500;
 const MAX_ROWS = 10000;
-const LOG_FIELDS = ['id', 'address_hash', 'parsed_status', 'created_date', 'counts_as_knock', 'workflow_action', 'source',
+const LOG_FIELDS = ['id', 'address_hash', 'parsed_status', 'created_date', 'updated_date', 'counts_as_knock', 'workflow_action', 'source',
   'raw_input_text', 'next_eligible_date', 'logged_by_user_id', 'created_by', 'rep_name', 'route_id', 'route_name',
   'property_address', 'homeowner_name', 'description', 'manager_id'];
 const PROPERTY_FIELDS = ['address_hash', 'legacy_hash', 'full_address', 'address', 'house_number', 'street_name', 'city', 'state',
-  'zip_code', 'owner_full_name', 'owner_name'];
+  'zip_code', 'zip', 'owner_full_name', 'owner_name'];
 
 const normalized = (value) => String(value || '').trim().toLowerCase();
 const text = (value) => String(value ?? '').trim();

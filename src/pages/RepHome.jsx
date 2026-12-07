@@ -2120,7 +2120,9 @@ export default function RepHome() {
                 }
 
                 {/* Bottom Row: Date Filter & Search */}
-                <div className="flex items-center gap-2 lg:min-w-0 lg:justify-end">
+                {/* With the upload filter there are three controls: on a phone the
+                    search drops to its own line so none of them is squeezed. */}
+                <div className={`flex items-center gap-2 lg:min-w-0 lg:justify-end ${showUploadAge ? 'flex-wrap sm:flex-nowrap' : ''}`}>
                     {/* Upload date filter (newest-upload-first workspaces) */}
                     {showUploadAge &&
           <div className="relative flex-1 min-w-0">
@@ -2157,7 +2159,7 @@ export default function RepHome() {
 
                     {/* Inline search */}
                     {routeProperties.length > 8 &&
-          <div className="relative flex-1">
+          <div className={`relative ${showUploadAge ? 'w-full sm:w-auto sm:flex-1' : 'flex-1'}`}>
                             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#8888A0]" />
                             <Input
               value={searchQuery}

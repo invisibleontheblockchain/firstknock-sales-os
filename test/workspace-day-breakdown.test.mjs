@@ -69,3 +69,11 @@ test('the breakdown and TV display are switched on per workspace', () => {
   assert.match(rep, /useWorkspaceFeature\(WORKSPACE_FEATURE\.DAILY_BREAKDOWN\)/);
   assert.match(rep, /Today's Breakdown/);
 });
+
+test('the TV lists everyone before anyone knocks, and waits for the roster', () => {
+  const tv = readSource('src/components/team/TeamTvLeaderboard.jsx');
+  assert.match(tv, /rows\.length > MAX_ROWS_WITH_IDLE && idleRows\.length < rows\.length \? rows\.filter\(\(row\) => row\.knocks\) : rows/);
+  assert.match(tv, /const waitingForRoster = !\(members \|\| \[\]\)\.length && leaderboard\.length > 0;/);
+  assert.match(tv, /age < 60_000 \?/);
+  assert.match(readSource('src/components/analytics/team/TeamDayBreakdown.jsx'), /isLoading \|\| \(!\(members \|\| \[\]\)\.length && leaderboard\.length > 0\)/);
+});

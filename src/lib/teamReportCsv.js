@@ -20,5 +20,6 @@ export function downloadReportCsv(fileName, columns, rows) {
     anchor.href = url;
     anchor.download = fileName;
     anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    // Safari and iOS web views read the file after click() returns.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

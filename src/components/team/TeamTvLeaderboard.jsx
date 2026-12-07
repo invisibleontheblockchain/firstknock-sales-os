@@ -55,7 +55,11 @@ export default function TeamTvLeaderboard({ members, currentUser, onClose }) {
         .filter((status) => status !== 'SOLD' && rows.some((row) => (row.outcomes[status] || 0) > 0)), [rows]);
     const totals = useMemo(() => dayTotals(rows), [rows]);
     const idleRows = rows.filter((row) => !row.knocks);
-    const shownRows = rows.length > MAX_ROWS_WITH_IDLE ? rows.filter((row) => row.knocks) : rows;
+    // Before anyone has knocked (first thing in the morning) every rep is listed.
+    const shownRows = rows.length > MAX_ROWS_WITH_IDLE && idleRows.length < rows.length ? rows.filter((row) => row.knocks) : rows;
+    // The stats can arrive before the team roster does; that is still loading,
+    // not an empty team.
+    const waitingForRoster = !(members || []).length && leaderboard.length > 0;
     const hiddenIdle = shownRows.length < rows.length ? idleRows : [];
     // Rows shrink with the roster so the whole team fits on one screen.
     const rowVh = ROWS_VH / Math.max(shownRows.length + (hiddenIdle.length ? 1 : 0), 7);
@@ -82,7 +86,7 @@ export default function TeamTvLeaderboard({ members, currentUser, onClose }) {
                         </p>
                         <p className={`mt-1 text-[clamp(10px,0.9vw,18px)] font-bold ${stale || isError ? 'text-amber-300' : 'text-white/40'}`} role="status">
                             {!dataUpdatedAt ? 'Loading…'
-                                : stale || isError ? `Reconnecting · last update ${Math.round(age / 60_000)} min ago`
+                                : stale || isError ? `Reconnecting · last update ${age < 60_000 ? `${Math.max(0, Math.round(age / 1000))}s` : `${Math.round(age / 60_000)} min`} ago`
                                     : `Live · updated ${Math.max(0, Math.round(age / 1000))}s ago`}
                         </p>
                     </div>
@@ -112,7 +116,7 @@ export default function TeamTvLeaderboard({ members, currentUser, onClose }) {
             </div>
 
             <div className="min-h-0 flex-1 overflow-hidden px-[2.5vw] pb-[2vh]">
-                {isLoading && !rows.length ? (
+                {(isLoading || waitingForRoster) && !rows.length ? (
                     <p className="pt-[10vh] text-center text-[2vw] text-white/40">Loading today&apos;s stats…</p>
                 ) : !rows.length ? (
                     <p className="pt-[10vh] text-center text-[2vw] text-white/40">No reps on this team yet.</p>
