@@ -1,4 +1,5 @@
 import { createManagedRoute } from '@/lib/createManagedRoute';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 import React, { useState, useMemo } from 'react';
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -403,6 +404,7 @@ export default function ActiveRoutesTab({
 }
 
 function RouteSection({ title, icon, routes, repColors, onSelectRoute, activeRouteId, collapsed = false, onDeleteRoute, logs = [], onReoptimize, routeConfig, selectedIds, onToggleSelect, isMultiSelect, routeNumberMap, onSplitRoute }) {
+    const { label: outcomeLabel } = useOutcomeVocabulary();
     const [isExpanded, setIsExpanded] = useState(!collapsed);
 
     return (
@@ -596,7 +598,7 @@ export function SavedRouteCard({ route, routeNumber, repColor, isActive, onSelec
                     </div>
                     {isCompletedRoute && outcomeStats.knocked > 0 && (
                         <div className="mt-2 flex flex-wrap gap-1.5">
-                            <span className="rounded-full border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-2 py-1 text-[9px] font-black text-[#39FF4A]">Sold {outcomeStats.byStatus.SOLD}</span>
+                            <span className="rounded-full border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-2 py-1 text-[9px] font-black text-[#39FF4A]">{outcomeLabel('SOLD')} {outcomeStats.byStatus.SOLD}</span>
                             <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-1 text-[9px] font-black text-white/70">No Answer {outcomeStats.byStatus.NO_ANSWER}</span>
                             <span className="rounded-full border border-blue-400/20 bg-blue-400/10 px-2 py-1 text-[9px] font-black text-blue-300">Callback {outcomeStats.byStatus.CALLBACK}</span>
                             <span className="rounded-full border border-red-400/20 bg-red-400/10 px-2 py-1 text-[9px] font-black text-red-300">Not Int. {outcomeStats.byStatus.HARD_NO}</span>

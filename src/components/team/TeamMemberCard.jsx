@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { TrendingUp, Trash2, Camera, Loader2, Pencil } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 const BRAND = {
     gold: '#FFD700',
@@ -20,6 +21,7 @@ const BRAND = {
 };
 
 export default function TeamMemberCard({ member, routes, metrics, allRoutes, onAssignRoute, onDelete, action, canManage = true, metricsLoading = false, metricsFailed = false, routesLoading = false }) {
+    const { wins } = useOutcomeVocabulary();
     const queryClient = useQueryClient();
     const nameInputId = useId();
     const [isNameEditorOpen, setIsNameEditorOpen] = useState(false);
@@ -168,7 +170,7 @@ export default function TeamMemberCard({ member, routes, metrics, allRoutes, onA
                     <div className="flex items-center gap-2 md:gap-3 flex-shrink-0">
                         <div className="text-right">
                             <p className="text-lg md:text-2xl font-bold text-white tracking-tighter">{metricsLoading ? '…' : metricsFailed ? '—' : metrics.sales}</p>
-                            <p className="text-[8px] md:text-[9px] text-gray-500 font-bold uppercase">Sales</p>
+                            <p className="text-[8px] md:text-[9px] text-gray-500 font-bold uppercase">{wins}</p>
                         </div>
                         {canManage && !member.isManagerSelf && onDelete && (
                             <button

@@ -27,6 +27,31 @@ const time = (value) => {
   return Number.isFinite(ms) ? ms : 0;
 };
 
+const HOUSE_NOTE_SOURCE = 'house_note';
+const ms = (value) => {
+  const parsed = Date.parse(value || '');
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+// The house note row is edited in place, so its latest edit is updated_date.
+const houseNoteTime = (row) => Math.max(ms(row?.updated_date), ms(row?.created_date));
+
+// The note the map shows for a house: the newest of the shared house note
+// ("Add Details") and any note logged with an outcome. Same rule as
+// latestOutcomeNote in src/components/logic/outcomeStatus.js.
+export function latestHouseNote(logs = []) {
+  const list = Array.isArray(logs) ? logs : [];
+  const noteRow = list.filter((log) => log?.source === HOUSE_NOTE_SOURCE)
+    .sort((a, b) => houseNoteTime(b) - houseNoteTime(a))[0] || null;
+  const outcomeNote = list.filter((log) => log?.source !== HOUSE_NOTE_SOURCE
+      && typeof log?.description === 'string' && log.description.trim())
+    .sort((a, b) => ms(b.created_date) - ms(a.created_date))[0] || null;
+  // A cleared note row (empty description) that is newest still clears.
+  if (noteRow && (!outcomeNote || houseNoteTime(noteRow) >= ms(outcomeNote.created_date))) {
+    return typeof noteRow.description === 'string' ? noteRow.description.trim() : '';
+  }
+  return outcomeNote?.description?.trim() || '';
+}
+
 // A house note records what a rep learned, never a decision.
 export function isDecisionLog(log) {
   if (!log?.address_hash) return false;
@@ -67,8 +92,17 @@ export function parseContact(raw = '') {
 }
 
 const isoOrNull = (value) => {
-  const ms = time(value);
-  return ms ? new Date(ms).toISOString() : null;
+  const at = time(value);
+  return at ? new Date(at).toISOString() : null;
+};
+// A time typed on the phone ("2026-12-05T09:30") carries no time zone. Parsing
+// it here, on a UTC server, would shift it by the team's offset, so it is passed
+// on as typed and the manager's browser reads it as their local time.
+const NAIVE_LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
+const typedTime = (value) => {
+  const raw = text(value);
+  if (NAIVE_LOCAL_TIME.test(raw)) return raw;
+  return isoOrNull(raw);
 };
 
 const propertyAddress = (property = {}) => text(property.full_address || property.address
@@ -90,10 +124,12 @@ export function buildOutcomeReport({
   const wanted = new Set((statuses.length ? statuses : REPORT_OUTCOMES).map((status) => text(status).toUpperCase()));
   const fromMs = time(from);
   const toMs = time(to);
+  // Every log on each house, house notes included (for the note); decisions
+  // and visits are counted from the decision logs only.
   const byHash = new Map();
   for (const log of logs) {
-    if (!isDecisionLog(log)) continue;
-    const hash = text(log.address_hash);
+    const hash = text(log?.address_hash);
+    if (!hash) continue;
     if (!byHash.has(hash)) byHash.set(hash, []);
     byHash.get(hash).push(log);
   }
@@ -114,7 +150,7 @@ export function buildOutcomeReport({
       .sort((a, b) => time(b.created_date) - time(a.created_date))[0] || null;
     const contactTime = isoOrNull(appointment?.scheduled_date)
       || (decision.status === 'CALLBACK' ? isoOrNull(decision.log.next_eligible_date) : null)
-      || isoOrNull(contact.time);
+      || typedTime(contact.time);
     rows.push({
       address_hash: hash,
       status: decision.status,
@@ -130,8 +166,8 @@ export function buildOutcomeReport({
       rep_name: memberNameByUserId.get(text(decision.log.logged_by_user_id)) || text(decision.log.rep_name)
         || text(decision.log.created_by),
       route_name: routeNameById.get(text(decision.log.route_id)) || text(decision.log.route_name),
-      note: text(decision.log.description),
-      visits: houseLogs.filter((log) => log.counts_as_knock !== false).length,
+      note: latestHouseNote(houseLogs),
+      visits: houseLogs.filter((log) => isDecisionLog(log) && log.counts_as_knock !== false).length,
     });
   }
   // A callback or set report reads soonest follow-up first (undated last);

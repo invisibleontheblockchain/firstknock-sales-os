@@ -52,6 +52,7 @@ import DirectMailPanel from '@/components/analytics/DirectMailPanel';
 import { getDirectMailCapability } from '@/api/lobDirectMail';
 import { normalizeSaleEmail, salesLogBelongsToScope } from '@/components/analytics/salesManagement';
 import { filterKnockActivityLogs } from '@/lib/interactionLogs';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 const SALES_STATUSES = ['SOLD', 'QUALIFIED'];
 const NON_CONTACT_STATUSES = ['NO_ANSWER', 'ELIGIBLE'];
@@ -71,6 +72,7 @@ function isPersonalAppointmentForUser(appointment, user, repIds = []) {
 
 export default function ListPage() {
     const [activeTab, setActiveTab] = useState('performance');
+    const { wins } = useOutcomeVocabulary();
     const [dateDays, setDateDays] = useState(30);
     const [selectedDate, setSelectedDate] = useState(null);
     const [loadRouteStatuses, setLoadRouteStatuses] = useState(false);
@@ -466,7 +468,7 @@ export default function ListPage() {
     const primaryTabs = [
         { id: 'performance', label: 'Performance', icon: BarChart3 },
         { id: 'advanced', label: 'Advanced', icon: Sparkles },
-        { id: 'sales', label: 'Sales', icon: DollarSign },
+        { id: 'sales', label: wins, icon: DollarSign },
     ];
     const routesTab = { id: 'routes', label: 'Routes', icon: Navigation };
     const directMailTab = { id: 'direct-mail', label: 'Direct Mail', icon: Mail };

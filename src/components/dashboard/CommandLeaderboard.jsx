@@ -1,9 +1,11 @@
 import React from 'react';
 import { Trophy, Medal } from 'lucide-react';
+import { useOutcomeVocabulary } from '@/lib/workspaceFeatures';
 
 const RANK_COLORS = ['#2EEB57', '#d4d4d8', '#cd7f32'];
 
 export default function CommandLeaderboard({ leaderboard, isLoading = false, isError = false, onRetry }) {
+    const { wins } = useOutcomeVocabulary();
     const topKnocks = Math.max(1, ...leaderboard.map(r => r.knocks));
 
     return (
@@ -60,7 +62,7 @@ export default function CommandLeaderboard({ leaderboard, isLoading = false, isE
                                 </div>
                                 <div>
                                     <p className="font-mono text-[12px] font-black tabular-nums text-[#39FF4A] lg:text-[13px]">{rep.sales}</p>
-                                    <p className="text-[8px] font-bold uppercase tracking-wide text-white/35">Sales</p>
+                                    <p className="text-[8px] font-bold uppercase tracking-wide text-white/35">{wins}</p>
                                 </div>
                                 <div>
                                     <p className="font-mono text-[12px] font-black tabular-nums text-white/70 lg:text-[13px]">{rep.conversion}%</p>

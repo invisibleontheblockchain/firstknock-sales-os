@@ -67,7 +67,7 @@ export default function TeamDayBreakdown({ members, currentUser, onOpenTv }) {
                 </div>
             </div>
 
-            {isLoading ? (
+            {isLoading || (!(members || []).length && leaderboard.length > 0) ? (
                 <p className="py-6 text-center text-sm text-gray-500" role="status">Loading the day…</p>
             ) : isError && !leaderboard.length ? (
                 <div role="alert" className="py-6 text-center text-sm text-gray-400">

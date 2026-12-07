@@ -14,7 +14,7 @@ import {
     latestOutcomeNote,
 } from '../logic/outcomeStatus';
 import { WORKSPACE_FEATURE, useOutcomeVocabulary, useWorkspaceFeature } from '@/lib/workspaceFeatures';
-import { UPLOAD_AGE_FILTERS, matchesUploadAge, stopUploadedAt, uploadAgeDays } from '@/lib/routeUploadAge';
+import { UPLOAD_AGE_FILTERS, matchesUploadAge, stopUploadedAt, uploadAgeDays, uploadAgeLabel } from '@/lib/routeUploadAge';
 import { splitWalkingOrder, walkingStopNumbers } from '../logic/routeWalkingOrder';
 import {
     CHECKLIST_STAGES,
@@ -793,6 +793,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                         const isNewBuild = isNewConstruction(prop);
                         const soldDate = prop.sold_date || prop.soldDate || prop.lastSoldDate || prop.last_sold_date || prop.saleDate || prop.sale_date;
                         const ageLabel = formatPropertyAge(soldDate);
+                        const uploadedDays = showUploadAge ? uploadAgeDays(stopUploadedAt(latestRoute, prop)) : null;
                         const houseLogs = logsForProperty(prop);
                         const visitCount = countPropertyVisits(houseLogs);
                         const savedNote = latestOutcomeNote(houseLogs);
@@ -857,6 +858,11 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                             {ageLabel && (
                                                 <span className="shrink-0 rounded-full bg-[#2EEB57]/10 px-1.5 py-0.5 text-[9px] font-bold text-[#86efac]">
                                                     {formatRunRouteAge(ageLabel)}
+                                                </span>
+                                            )}
+                                            {uploadedDays != null && (
+                                                <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${uploadedDays === 0 ? 'border-sky-400/30 bg-sky-400/10 text-sky-300' : 'border-white/10 bg-white/[0.04] text-white/55'}`}>
+                                                    {uploadAgeLabel(uploadedDays)}
                                                 </span>
                                             )}
                                         </div>

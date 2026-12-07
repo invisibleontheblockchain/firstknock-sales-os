@@ -101,3 +101,16 @@ test('newest-upload-first is switched on per workspace', () => {
   assert.match(readSource('src/pages/RepHome.jsx'), /useWorkspaceFeature\(WORKSPACE_FEATURE\.ROUTE_UPLOAD_AGE\)/);
   assert.match(readSource('src/components/routes/RouteChecklist.jsx'), /useWorkspaceFeature\(WORKSPACE_FEATURE\.ROUTE_UPLOAD_AGE\)/);
 });
+
+import { MAP_ROUTE_METADATA_KEYS } from '../src/lib/mapRouteFields.js';
+
+test('the manager map keeps each stop\'s upload time on the routes it loads', () => {
+  // The map asks Base44 for named metadata keys only; without these the route
+  // checklist, and routes split from the map, lose the upload times.
+  assert.ok(MAP_ROUTE_METADATA_KEYS.includes('stop_added_at'));
+  assert.ok(MAP_ROUTE_METADATA_KEYS.includes('upload_order'));
+  const checklist = readSource('src/components/routes/RouteChecklist.jsx');
+  assert.match(checklist, /uploadAgeLabel\(uploadedDays\)/);
+  // Three filter controls wrap on a phone instead of squeezing.
+  assert.match(readSource('src/pages/RepHome.jsx'), /showUploadAge \? 'flex-wrap sm:flex-nowrap' : ''/);
+});
