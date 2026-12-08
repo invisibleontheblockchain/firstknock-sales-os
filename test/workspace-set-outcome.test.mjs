@@ -49,3 +49,16 @@ test('a set asks for the appointment and contact, and books it in Appointments',
   assert.match(repHome, /scheduled_date: appointmentSet \? logData\.appointment_time : logData\.next_eligible_date/);
   assert.match(repHome, /outcome: appointmentSet \? 'pending' : 'follow_up'/);
 });
+
+test('a completed route card defines the outcome label it uses', () => {
+  // SavedRouteCard renders the Set/Sold chip on every completed route with a
+  // knock, in every workspace; the label must come from its own hook call.
+  const tab = readSource('src/components/routes/ActiveRoutesTab.jsx');
+  const card = tab.slice(tab.indexOf('export function SavedRouteCard('));
+  const body = card.slice(0, card.indexOf("outcomeLabel('SOLD')"));
+  assert.match(body, /const \{ label: outcomeLabel \} = useOutcomeVocabulary\(\);/);
+  const section = tab.slice(tab.indexOf('function RouteSection('), tab.indexOf('export function SavedRouteCard('));
+  assert.doesNotMatch(section, /useOutcomeVocabulary/);
+  // Lint flags any name used where it is not defined.
+  assert.match(readSource('eslint.config.js'), /"no-undef": "error"/);
+});
