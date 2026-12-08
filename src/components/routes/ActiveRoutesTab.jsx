@@ -404,7 +404,6 @@ export default function ActiveRoutesTab({
 }
 
 function RouteSection({ title, icon, routes, repColors, onSelectRoute, activeRouteId, collapsed = false, onDeleteRoute, logs = [], onReoptimize, routeConfig, selectedIds, onToggleSelect, isMultiSelect, routeNumberMap, onSplitRoute }) {
-    const { label: outcomeLabel } = useOutcomeVocabulary();
     const [isExpanded, setIsExpanded] = useState(!collapsed);
 
     return (
@@ -439,6 +438,8 @@ function RouteSection({ title, icon, routes, repColors, onSelectRoute, activeRou
 }
 
 export function SavedRouteCard({ route, routeNumber, repColor, isActive, onSelect, onDelete, onSave, logs = [], onReoptimize, routeConfig, isSelected, onToggleSelect, isMultiSelect, onSplit }) {
+    // A completed route's outcome chips read "Set" for appointment-setting teams.
+    const { label: outcomeLabel } = useOutcomeVocabulary();
     const [editing, setEditing] = useState(false);
     const [saving, setSaving] = useState(false);
     const [newName, setNewName] = useState(route.name);

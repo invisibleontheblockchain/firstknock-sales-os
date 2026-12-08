@@ -45,6 +45,10 @@ export default [
     },
     rules: {
       "no-unused-vars": "off",
+      // Spreading the React preset replaces @eslint/js's recommended rules, so
+      // an undefined name (a variable used outside the component that defines
+      // it) would otherwise reach production as a ReferenceError.
+      "no-undef": "error",
       "react/jsx-uses-vars": "error",
       "react/jsx-uses-react": "error",
       "unused-imports/no-unused-imports": "error",
