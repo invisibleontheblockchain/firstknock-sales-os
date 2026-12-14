@@ -18,6 +18,8 @@ export function canAddStopToRoute(route, scope) {
     const userId = text(scope?.userId);
     if (!userId) return false;
     if (scope?.managerAccount && text(route.manager_id) === userId) return true;
+    // A Team Lead edits every route on their manager's team.
+    if (scope?.teamLead && !!text(scope.managerId) && text(route.manager_id) === text(scope.managerId)) return true;
     const assignee = text(route.assigned_to);
     return !!assignee && (scope?.assigneeIds || []).map(text).includes(assignee);
 }

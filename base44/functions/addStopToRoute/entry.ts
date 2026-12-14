@@ -10,6 +10,7 @@ import {
   propertyRouteAliases,
   routeAcceptsNewStops,
 } from '../../shared/routeStopInsertion.js';
+import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 // Adds one door to a route the caller is working. Reps found a house next to
 // their route, set a lead, and need it on the route rather than only as a
@@ -57,27 +58,46 @@ function isManagerLike(user) {
   return user?.is_owner === true || ['manager', 'admin'].includes(appRole) || ['manager', 'admin'].includes(accountRole);
 }
 
-/** The route must belong to the caller's team and be assigned to the caller. */
+/**
+ * A Team Lead edits every route on their manager's team. The grant is verified
+ * with the service role; nothing on the caller's own profile is trusted.
+ */
+async function leadsRouteTeam(service, user, route) {
+  let lead;
+  try {
+    lead = await resolveTeamLeadAccess(service, user);
+  } catch {
+    // The check could not be completed for someone who may well be a Team Lead.
+    throw busy();
+  }
+  return !!lead && String(lead.managerId) === String(route.manager_id);
+}
+
+/**
+ * The route must belong to the caller's team, and the caller must work it: the
+ * rep it is assigned to, the manager, or a Team Lead on that team.
+ */
 async function assertCallerWorksRoute(service, user, route) {
   const managerId = tenantManagerId(user);
   if (!managerId || String(route.manager_id || '') !== String(managerId)) {
     throw new HttpError(404, 'Route not found.', 'route_not_found');
   }
   if (isManagerLike(user) && String(route.manager_id) === String(user.id)) return;
-  const notAssigned = () => new HttpError(403, 'Only the rep assigned to this route can add houses to it.', 'not_assigned');
   const assignee = String(route.assigned_to || '');
-  if (!assignee) throw notAssigned();
-  if (assignee === String(user.id)) return;
+  if (assignee && assignee === String(user.id)) return;
   // Routes are usually assigned to a roster row. It must be this team's, active,
   // and this person's: linked to their account, or an invitation not yet linked
   // that carries their email. A profile field alone never claims a teammate's row.
-  const member = await read(() => service.entities.TeamMember.get(assignee), null);
+  const member = assignee ? await read(() => service.entities.TeamMember.get(assignee), null) : null;
   const onTeam = member && String(member.manager_id || '') === String(managerId)
     && normalized(member.status) !== 'inactive';
   const theirs = onTeam && (member.user_id
     ? String(member.user_id) === String(user.id)
     : !!normalized(member.email) && normalized(member.email) === normalized(user.email));
-  if (!theirs) throw notAssigned();
+  if (theirs) return;
+  // Checked last, so a rep adding to their own route never pays for it.
+  if (await leadsRouteTeam(service, user, route)) return;
+  throw new HttpError(403, 'Only the rep assigned to this route can add houses to it.', 'not_assigned');
 }
 
 /**
