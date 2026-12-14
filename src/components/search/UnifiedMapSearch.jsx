@@ -67,7 +67,8 @@ export default function UnifiedMapSearch({
   const choose = useCallback((result) => {
     if (!result) return;
     setOpen(false);
-    setRecent(addRecentSearch(result));
+    // A typed address is a form to fill in, not a place to come back to.
+    if (result.source !== 'typed') setRecent(addRecentSearch(result));
     // Collapsing the field reveals the map and the selected property card,
     // which matters most on a phone with the keyboard open.
     inputRef.current?.blur();
@@ -194,6 +195,11 @@ export default function UnifiedMapSearch({
           )}
           {emptyMessage && (
             <p className="px-3 py-4 text-[11px] leading-relaxed text-white/55" aria-live="polite">{emptyMessage}</p>
+          )}
+          {error && results.length > 0 && !loading && (
+            <p className="border-b border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[10px] text-amber-200" aria-live="polite">
+              {error}
+            </p>
           )}
           {geocoderError && (
             <p className="border-b border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[10px] text-amber-200" aria-live="polite">

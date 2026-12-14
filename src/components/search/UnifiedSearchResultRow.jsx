@@ -8,8 +8,10 @@ function formatWhen(value) {
 }
 
 export default function UnifiedSearchResultRow({ result, Icon, active, onSelect, onHover }) {
-  const title = result.name || result.formatted_address || 'Unknown';
-  const subtitle = result.name ? result.formatted_address : null;
+  // The address the person typed, offered when the map lookup has no such house.
+  const typed = result.type === 'address' && result.source === 'typed';
+  const title = typed ? `Add “${result.name}”` : result.name || result.formatted_address || 'Unknown';
+  const subtitle = typed ? 'Not finding the house? Add this address yourself.' : result.name ? result.formatted_address : null;
   const lastSeen = formatWhen(result.last_interaction_at);
 
   return (
@@ -29,7 +31,7 @@ export default function UnifiedSearchResultRow({ result, Icon, active, onSelect,
           {result.status && <span className="uppercase tracking-[0.08em]">{String(result.status).replaceAll('_', ' ')}</span>}
           {result.route_label && <span className="truncate">{result.route_label}</span>}
           {lastSeen && <span>Last activity {lastSeen}</span>}
-          {result.type === 'address' && <span>New address</span>}
+          {result.type === 'address' && <span>{typed ? 'Add address' : 'New address'}</span>}
         </span>
       </span>
     </button>

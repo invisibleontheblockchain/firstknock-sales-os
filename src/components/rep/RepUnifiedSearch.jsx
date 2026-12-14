@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import AddLeadFromAddressDialog from '@/components/search/AddLeadFromAddressDialog';
+import { areaFromStops } from '@/components/search/leadAddress';
 import { resolveSelectedProperty } from '@/components/search/searchSelection';
 import { GLOBAL_SEARCH_EVENT, takePendingSelection } from '@/components/search/globalSearchBridge';
 
@@ -13,6 +14,9 @@ import { GLOBAL_SEARCH_EVENT, takePendingSelection } from '@/components/search/g
  */
 export default function RepUnifiedSearch({ routeProperties = [], onOpenProperty, onLocateOnRoute, routeForNewLeads = null, onAddToRoute }) {
   const [leadDraft, setLeadDraft] = useState(null);
+  // A rep typing "214 Oak St" means the town they are working, so a typed
+  // address with no city starts from the route's.
+  const routeArea = useMemo(() => areaFromStops(routeProperties), [routeProperties]);
 
   const handleSelect = useCallback((result) => {
     if (result.type === 'address') {
@@ -60,6 +64,7 @@ export default function RepUnifiedSearch({ routeProperties = [], onOpenProperty,
   return (
     <AddLeadFromAddressDialog
       addressResult={leadDraft}
+      defaults={routeArea}
       onCancel={() => setLeadDraft(null)}
       routeOption={routeForNewLeads && onAddToRoute ? routeForNewLeads : null}
       onCreated={(property, { duplicate, addToRoute }) => {

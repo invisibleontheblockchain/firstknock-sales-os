@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import AddLeadFromAddressDialog from './AddLeadFromAddressDialog';
 import { fitMapBounds, focusMapPoint, resolveSelectedProperty } from './searchSelection';
+import { hasUsableCoordinates } from './searchQuery';
 import { removeSearchedAddressMarker, showSearchedAddressMarker } from './searchedAddressLayer';
 import { GLOBAL_ROUTE_SEARCH_EVENT, GLOBAL_SEARCH_EVENT, takePendingSelection } from './globalSearchBridge';
 
@@ -61,6 +62,12 @@ export default function HomeUnifiedSearch({
     if (result.type === 'address') {
       claimViewport();
       clearSearchedAddress();
+      if (!hasUsableCoordinates(result)) {
+        // An address typed by hand has no place on the map yet: the lead form
+        // finds it, and the map moves there once the lead is saved.
+        setLeadDraft(result);
+        return;
+      }
       focusMapPoint(mapRef, result, 18);
       markerRef.current = showSearchedAddressMarker(mapRef, result, {
         onAddLead: (addressResult) => setLeadDraft(addressResult),
@@ -109,9 +116,11 @@ export default function HomeUnifiedSearch({
           onCancel={() => setLeadDraft(null)}
           routeOption={routeForNewLeads && onAddToRoute ? routeForNewLeads : null}
           onCreated={async (property, { duplicate, addToRoute }) => {
+            const placedByForm = !hasUsableCoordinates(leadDraft);
             setLeadDraft(null);
             clearSearchedAddress();
             await onRefreshProperties?.();
+            if (placedByForm) focusMapPoint(mapRef, property, 18);
             onOpenProperty?.(property);
             if (addToRoute) {
               // The page reports the outcome (added, already there, or why not).
