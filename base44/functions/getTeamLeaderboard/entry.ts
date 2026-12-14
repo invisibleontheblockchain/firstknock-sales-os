@@ -1,5 +1,6 @@
 // base44/functions/getTeamLeaderboard/entry.ts
 import { createClientFromRequest } from "npm:@base44/sdk@0.8.31";
+import { leaderboardClockHours } from "../../shared/teamShiftHours.js";
 
 // base44/shared/teamActivity.js
 var DAY_MS = 864e5;
@@ -735,19 +736,26 @@ Deno.serve(async (req) => {
     }
     const now = /* @__PURE__ */ new Date();
     const context = await loadTeamActivityContext(base44, { period, now });
+    const rows = buildTeamLeaderboard({
+      members: context.members,
+      logs: context.logs,
+      managerId: context.managerId,
+      ...context.legacyScope,
+      period,
+      timeZone,
+      now
+    });
+    // Time on the clock, where the workspace's leaderboard shows hours worked.
+    // hours_ms is null for someone who has not clocked in during the period.
+    const hours = await leaderboardClockHours(base44, context, { period, timeZone, now: now.getTime() });
     return Response.json({
       success: true,
       manager_id: context.managerId,
       period,
-      rows: buildTeamLeaderboard({
-        members: context.members,
-        logs: context.logs,
-        managerId: context.managerId,
-        ...context.legacyScope,
-        period,
-        timeZone,
-        now
-      })
+      rows: !hours ? rows : rows.map((row) => ({
+        ...row,
+        metrics: { ...row.metrics, hours_ms: hours.get(row.id)?.hours_ms ?? null, on_clock: hours.get(row.id)?.on_clock === true }
+      }))
     });
   } catch (error) {
     const status = Number.isInteger(error?.status) ? error.status : error?.response?.status === 401 || error?.response?.status === 403 ? error.response.status : 500;

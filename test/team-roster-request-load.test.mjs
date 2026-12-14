@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { loadAuthorizedTeamRoster, TeamRosterError } from '../base44/shared/teamRosterAuthorization.js';
 import { buildTeamRoster } from '../base44/shared/teamRoster.js';
 import { buildTeamLeaderboard } from '../base44/shared/teamLeaderboard.js';
+import { leaderboardClockHours } from '../base44/shared/teamShiftHours.js';
 
 const manager = { id: 'manager', app_role: 'manager', full_name: 'Manager', email: 'manager@example.com', territory_zip_codes: ['85001'] };
 const rep = { id: 'rep', app_role: 'rep', email: 'rep@example.com', team_manager_id: manager.id };
@@ -84,7 +85,7 @@ function leaderboardHandler(client) {
     const source = readFileSync(new URL('../base44/functions/getTeamLeaderboard/entry.ts', import.meta.url), 'utf8');
     const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText.replace(/^import .*;\s*$/gm, '');
     vm.runInNewContext(code, { createClientFromRequest: () => client, loadAuthorizedTeamRoster, TeamRosterError,
-        buildTeamRoster, buildTeamLeaderboard, Response, console, Deno: { serve: value => { handler = value; } } });
+        buildTeamRoster, buildTeamLeaderboard, leaderboardClockHours, Response, console, Deno: { serve: value => { handler = value; } } });
     return async body => {
         const response = await handler(new Request('https://example.test/leaderboard', { method: 'POST', body: JSON.stringify(body) }));
         return { status: response.status, data: await response.json() };

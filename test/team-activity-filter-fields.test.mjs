@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { leaderboardClockHours } from '../base44/shared/teamShiftHours.js';
 
 // Base44 now rejects a filter on any field missing from the entity schema
 // (400 unknown_filter_field), and one rejected query fails the whole function.
@@ -68,7 +69,7 @@ function handlerFor(name, client) {
     const source = readFileSync(new URL(`../base44/functions/${name}/entry.ts`, import.meta.url), 'utf8');
     const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } })
         .outputText.replace(/^import .*;\s*$/gm, '');
-    vm.runInNewContext(code, { createClientFromRequest: () => client, Response, Request, Intl, URL, console,
+    vm.runInNewContext(code, { createClientFromRequest: () => client, leaderboardClockHours, Response, Request, Intl, URL, console,
         Deno: { serve: value => { handler = value; } } });
     return async body => {
         const response = await handler(new Request(`https://example.test/${name}`, { method: 'POST', body: JSON.stringify(body) }));

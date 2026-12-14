@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { leaderboardClockHours } from '../base44/shared/teamShiftHours.js';
 
 function compileFunction(name, client) {
   let handler;
@@ -12,6 +13,7 @@ function compileFunction(name, client) {
   }).outputText.replace(/^import .*;\s*$/gm, '');
   vm.runInNewContext(code, {
     createClientFromRequest: () => client,
+    leaderboardClockHours,
     Response,
     Request,
     Intl,

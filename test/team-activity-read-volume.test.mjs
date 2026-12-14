@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { leaderboardClockHours } from '../base44/shared/teamShiftHours.js';
 
 // Team stats used to read every SavedRoute whole (each carries its saved road
 // path) and every InteractionLog whole about five times over, once per identity
@@ -65,7 +66,7 @@ function handlerFor(name, client) {
     const source = readFileSync(new URL(`../base44/functions/${name}/entry.ts`, import.meta.url), 'utf8');
     const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } })
         .outputText.replace(/^import .*;\s*$/gm, '');
-    vm.runInNewContext(code, { createClientFromRequest: () => client, Response, Request, Intl, URL, console,
+    vm.runInNewContext(code, { createClientFromRequest: () => client, leaderboardClockHours, Response, Request, Intl, URL, console,
         Deno: { serve: (value) => { handler = value; } } });
     return async (body) => {
         const response = await handler(new Request(`https://example.test/${name}`, { method: 'POST', body: JSON.stringify(body) }));
