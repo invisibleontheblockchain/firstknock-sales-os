@@ -248,7 +248,7 @@ test('unauthorized, completed, incomplete and concurrently changed routes fail s
 });
 
 const persistenceSource = fs.readFileSync(new URL('../base44/functions/persistImportedProperties/entry.ts', import.meta.url), 'utf8')
-  .replace(/^import .*?;\s*/m, '').replace(/Deno\.serve\([\s\S]*$/, '');
+  .replace(/^import .*?;\s*/gm, '').replace(/Deno\.serve\([\s\S]*$/, '');
 const persistenceJs = ts.transpileModule(persistenceSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const { persistProperties } = await import(`data:text/javascript;base64,${Buffer.from(persistenceJs).toString('base64')}`);
 
@@ -472,4 +472,55 @@ test('the uploader checks the file against every active route and leaves shared 
   assert.match(uploader, /setSkipOtherRouteStops\(true\);\s*\n\s*setPendingImport\(/);
   assert.match(summary, /onChange=\{event => onSkipOtherRouteStopsChange\?\.\(event\.target\.checked\)\}/);
   assert.match(summary, /\(!adding && \(!importBatch\.routeName\.trim\(\) \|\| stopsToImport === 0\)\)/);
+});
+
+test('a verified Team Lead can add a file to a teammate\'s route; an unverified rep cannot', async () => {
+  const batch = await prepare([sourceRow({ Address: '3300 E 23rd Ave' })]);
+  const lead = { id: 'lead-1', email: 'lead@example.com', app_role: 'rep', team_lead: true, team_manager_id: user.id };
+  // Entity rules hide a teammate's route from a rep, so the user-scoped read finds nothing.
+  const teamRoute = { ...existingRoute, assigned_to: 'someone-else' };
+  const hidden = (route = teamRoute) => {
+    const mock = mockClient(route);
+    mock.client.entities.SavedRoute.get = async () => { throw Object.assign(new Error('Not found'), { status: 404 }); };
+    mock.client.asServiceRole = { entities: {
+      MasterProperty: serviceImportEntity(mock),
+      User: { get: async id => (id === user.id ? user : null) },
+      SavedRoute: { get: async () => structuredClone(route) },
+    } };
+    return mock;
+  };
+  const body = { route_id: existingRoute.id, properties: batch.properties };
+  const granted = async () => ({ managerId: user.id });
+
+  const ok = hidden();
+  const saved = await persistProperties(ok.client, lead, body, { teamLeadAccess: granted });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.properties[0].manager_id, user.id);
+
+  // No grant: refused exactly as before, and nothing is written.
+  const plainRep = hidden();
+  const refused = await persistProperties(plainRep.client, { ...lead, team_lead: false }, body, { teamLeadAccess: async () => null });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.error, 'Choose an active route you can edit.');
+  assert.equal(plainRep.writes.propertyBatches.length, 0);
+
+  // A grant from one manager never reaches another manager's route.
+  const foreign = hidden({ ...teamRoute, manager_id: 'other-manager' });
+  assert.equal((await persistProperties(foreign.client, lead, body, { teamLeadAccess: granted })).status, 403);
+  assert.equal(foreign.writes.propertyBatches.length, 0);
+
+  // A finished route stays closed, and "could not check" is a retry, not a refusal.
+  const done = hidden({ ...teamRoute, status: 'COMPLETED' });
+  assert.equal((await persistProperties(done.client, lead, body, { teamLeadAccess: granted })).status, 403);
+  const busy = hidden();
+  const retry = await persistProperties(busy.client, lead, body, { teamLeadAccess: async () => { throw new Error('busy'); } });
+  assert.equal(retry.status, 503);
+  assert.equal(busy.writes.propertyBatches.length, 0);
+
+  // The grant is only consulted when the caller cannot see the route themselves.
+  const visible = mockClient(existingRoute);
+  visible.client.asServiceRole = { entities: { MasterProperty: serviceImportEntity(visible), User: { get: async id => (id === user.id ? user : null) } } };
+  const own = await persistProperties(visible.client, { id: 'rep-1', email: 'rep@example.com', data: { team_manager_id: user.id } }, body,
+    { teamLeadAccess: async () => { throw new Error('must not be called'); } });
+  assert.equal(own.status, 200);
 });

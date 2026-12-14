@@ -1,4 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
+import { resolveTeamLeadAccess } from '../../shared/teamLeadAccess.js';
 
 const FIELDS = ['address_hash', 'legacy_hash', 'house_number', 'street_name', 'full_address', 'address',
   'city', 'state', 'zip_code', 'zip', 'lat', 'lng', 'owner_full_name', 'original_status', 'status',
@@ -13,7 +14,7 @@ const isServiceImport = property => /^service\+[^@\s]+@no-reply\.base44\.com$/i.
 
 // created_by is platform-managed: service creates retain the service identity.
 // Stamp the verified workspace on manager_id instead of forging audit metadata.
-export async function persistProperties(client, user, body) {
+export async function persistProperties(client, user, body, options = {}) {
   const properties = body?.properties;
   if (!Array.isArray(properties) || !properties.length || properties.length > 100) {
     return { status: 400, error: 'Send between 1 and 100 properties.' };
@@ -22,7 +23,24 @@ export async function persistProperties(client, user, body) {
   let managerId = teamManagerId || user.id;
   if (body.route_id) {
     // User-scoped read enforces route visibility before any service-role write.
-    const route = await client.entities.SavedRoute.get(body.route_id).catch(() => null);
+    let route = await client.entities.SavedRoute.get(body.route_id).catch(() => null);
+    if (!route) {
+      // A Team Lead edits every route on their manager's team, but entity rules
+      // only show a rep the routes assigned to them, so the read above misses a
+      // teammate's route. The manager's grant is verified with the service role
+      // on every call, and the route must be in the granting manager's workspace.
+      let teamLead = null;
+      try {
+        teamLead = await (options.teamLeadAccess || resolveTeamLeadAccess)(client.asServiceRole, user);
+      } catch {
+        // "Could not check" for an account marked Team Lead: retry, not refuse.
+        return { status: 503, error: 'FirstKnock is busy right now. Please try again in a moment.' };
+      }
+      if (teamLead) {
+        const teamRoute = await client.asServiceRole.entities.SavedRoute.get(body.route_id).catch(() => null);
+        if (teamRoute && String(teamRoute.manager_id || '') === String(teamLead.managerId)) route = teamRoute;
+      }
+    }
     if (!route || ['COMPLETED', 'ARCHIVED'].includes(route.status)) return { status: 403, error: 'Choose an active route you can edit.' };
     const admin = (user.role || user.data?.role) === 'admin';
     const belongsToWorkspace = route.manager_id === user.id || (teamManagerId && route.manager_id === teamManagerId);

@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 import { tenantManagerId, toEntityArray } from '../base44/shared/accountTenancy.js';
+import { resolveTeamLeadAccess } from '../base44/shared/teamLeadAccess.js';
 import { MAX_HOMES_PER_ROUTE } from '../base44/shared/routingBudgets.js';
 import { addSavedRouteStop, applyRouteStopAddition, canAddStopToRoute, routeCanTakeProperty } from '../src/lib/routeStopAddition.js';
 import {
@@ -163,11 +164,13 @@ function loadAddStop({
   sqlError = null,
   writeResult = null,
   versionNeverMatches = false,
+  grants = [],
+  grantError = null,
 } = {}) {
   let handler;
   let stored = route ? structuredClone(route) : null;
   let version = 0;
-  const calls = { updateMany: [], update: [], sql: [], logs: [] };
+  const calls = { updateMany: [], update: [], sql: [], logs: [], grantChecks: 0 };
   const touch = () => { version += 1; stored.updated_date = `2026-11-30T15:00:0${version}.000000`; };
   const sql = async (strings, ...values) => {
     const query = strings.join('?');
@@ -208,6 +211,13 @@ function loadAddStop({
       },
       TeamMember: { get: async (id) => members.find((row) => row.id === id) || null },
       User: { get: async (id) => users.find((row) => row.id === id) || null },
+      TeamLeadGrant: {
+        filter: async (query) => {
+          calls.grantChecks += 1;
+          if (grantError) throw grantError;
+          return grants.filter((row) => Object.entries(query).every(([field, value]) => row[field] === value));
+        },
+      },
       MasterProperty: {
         filter: async (query, _sort, limit) => {
           if (masterPropertyError) throw masterPropertyError;
@@ -226,6 +236,7 @@ function loadAddStop({
     neon: () => sql,
     tenantManagerId,
     toArray: toEntityArray,
+    resolveTeamLeadAccess,
     MAX_HOMES_PER_ROUTE,
     buildRouteStopAdditionUpdate,
     hasRoutePoint,
@@ -481,6 +492,56 @@ test('reps reach it from the Add as Lead form and from the house card', () => {
 
 // ---- The Run Route tab (the map page reps and managers share) ----
 
+// Field report (Flotilla, Dec 2026): a canvasser made Team Lead could not
+// update the team's routes.
+test('a verified Team Lead can add a house to any route on their team', async () => {
+  const lead = { id: 'rep_2', email: 'lead@flotilla.example', app_role: 'rep', team_manager_id: 'manager_1', team_lead: true };
+  const leadMember = { id: 'member_2', manager_id: 'manager_1', user_id: 'rep_2', email: 'lead@flotilla.example', status: 'active' };
+  const grant = { id: 'grant_1', user_id: 'rep_2', manager_id: 'manager_1', team_member_id: 'member_2', active: true };
+  const team = { user: lead, users: [manager, lead], members: [repMember, leadMember], masterProperties: [manualLead()] };
+  const attempt = async (options) => {
+    const { add, route, calls } = loadAddStop({ ...team, grants: [grant], ...options });
+    const result = await add({ address_hash: 'lead-hash', after_hash: 'b' });
+    return { ...result, hashes: route().property_hashes, grantChecks: calls.grantChecks };
+  };
+
+  // A teammate's route, and one nobody is assigned to yet.
+  const added = await attempt({});
+  assert.equal(added.status, 200);
+  assert.deepEqual(added.hashes, ['a', 'b', 'lead-hash', 'c']);
+  assert.equal((await attempt({ route: { ...baseRoute(), assigned_to: '' } })).body.added, true);
+
+  // The grant decides, never the profile: no grant, a withdrawn grant, a grant
+  // for another person or team, or a lead no longer on the roster is a rep.
+  for (const options of [
+    { grants: [] },
+    { grants: [{ ...grant, active: false }] },
+    { grants: [{ ...grant, user_id: 'rep_9' }] },
+    { grants: [{ ...grant, manager_id: 'other_team' }] },
+    { members: [repMember, { ...leadMember, status: 'inactive' }] },
+    { members: [repMember, { ...leadMember, user_id: 'rep_9' }] },
+  ]) {
+    const refused = await attempt(options);
+    assert.equal(refused.status, 403, JSON.stringify(options));
+    assert.equal(refused.body.error, 'not_assigned');
+    assert.deepEqual(refused.hashes, ['a', 'b', 'c']);
+  }
+  // Another company's route still looks like it does not exist.
+  assert.equal((await attempt({ route: { ...baseRoute(), manager_id: 'other_team' } })).body.error, 'route_not_found');
+  // A finished route takes no houses from anyone.
+  assert.equal((await attempt({ route: { ...baseRoute(), status: 'COMPLETED' } })).body.error, 'route_closed');
+  // "Could not check" is a retry, never a silent demotion to rep.
+  const busy = await attempt({ grantError: outage() });
+  assert.equal(busy.status, 503);
+  assert.equal(busy.body.error, 'temporarily_unavailable');
+  assert.deepEqual(busy.hashes, ['a', 'b', 'c']);
+
+  // The rep a route is assigned to never pays for the Team Lead check.
+  const own = loadAddStop({ masterProperties: [manualLead()], grants: [grant] });
+  assert.equal((await own.add({ address_hash: 'lead-hash' })).body.added, true);
+  assert.equal(own.calls.grantChecks, 0);
+});
+
 test('add-to-route is offered to the assigned rep and the owning manager, on open routes only', () => {
   const route = { id: 'route_1', manager_id: 'manager_1', assigned_to: 'member_1', status: 'ACTIVE' };
   const repScope = { userId: 'rep_1', managerAccount: false, assigneeIds: ['rep_1', 'member_1'] };
@@ -491,6 +552,13 @@ test('add-to-route is offered to the assigned rep and the owning manager, on ope
   assert.equal(canAddStopToRoute({ ...route, assigned_to: 'member_2' }, repScope), false);
   assert.equal(canAddStopToRoute({ ...route, assigned_to: '' }, repScope), false);
   assert.equal(canAddStopToRoute(route, { userId: 'manager_2', managerAccount: true, assigneeIds: ['manager_2'] }), false);
+  // A Team Lead gets it on every route of their manager's team, and no other.
+  const leadScope = { userId: 'rep_2', managerAccount: true, teamLead: true, managerId: 'manager_1', assigneeIds: ['rep_2', 'member_2'] };
+  assert.equal(canAddStopToRoute(route, leadScope), true);
+  assert.equal(canAddStopToRoute({ ...route, assigned_to: '' }, leadScope), true);
+  assert.equal(canAddStopToRoute({ ...route, manager_id: 'manager_2' }, leadScope), false);
+  assert.equal(canAddStopToRoute({ ...route, status: 'COMPLETED' }, leadScope), false);
+  assert.equal(canAddStopToRoute(route, { ...leadScope, managerId: '' }), false);
   // A rep whose id happens to equal manager_id is still not the manager.
   assert.equal(canAddStopToRoute({ ...route, assigned_to: '' }, { userId: 'manager_1', managerAccount: false, assigneeIds: ['manager_1'] }), false);
   for (const closed of [{ status: 'COMPLETED' }, { status: 'ARCHIVED' }, { isSaved: false }, { id: '' }]) {
