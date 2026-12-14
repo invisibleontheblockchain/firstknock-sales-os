@@ -58,6 +58,91 @@ export function classifyQuery(rawQuery) {
   };
 }
 
+const DIRECTIONS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
+const UNIT_WORDS = new Set(['apt', 'apartment', 'unit', 'ste', 'suite', 'lot', 'bldg', 'building']);
+// Street endings used only to split a typed line. They are too common in
+// people's names to decide whether a search is an address at all.
+const EXTRA_STREET_ENDINGS = new Set(['loop', 'run', 'xing', 'crossing', 'aly', 'alley', 'path', 'row', 'sq', 'square', 'cv', 'pt', 'ext']);
+
+/**
+ * Split an address someone typed on one line into street, city, state and ZIP.
+ * A best guess for filling in a form the person then checks: "327 Ridge Ct
+ * Apopka FL 32712" -> 327 Ridge Ct / Apopka / FL / 32712.
+ */
+export function parseTypedAddress(rawQuery) {
+  let rest = String(rawQuery || '').replace(/\s+/g, ' ').trim().replace(/,\s*(usa|united states)$/i, '');
+  let zip = '';
+  const zipMatch = rest.match(/[\s,]+(\d{5})(?:-\d{4})?$/);
+  if (zipMatch) {
+    zip = zipMatch[1];
+    rest = rest.slice(0, zipMatch.index).trim();
+  }
+  const isSuffix = (word) => {
+    const value = String(word || '').toLowerCase().replace(/\./g, '');
+    return STREET_SUFFIX_WORDS.has(value) || EXTRA_STREET_ENDINGS.has(value);
+  };
+
+  let state = '';
+  const stateMatch = rest.match(/([\s,]+)([A-Za-z]{2})$/);
+  if (stateMatch && STATE_CODES.has(stateMatch[2].toLowerCase())) {
+    // "Ct" is Court as well as Connecticut: a trailing street word is the state
+    // only when something marks the street as already finished.
+    const before = rest.slice(0, stateMatch.index).trim().split(/[\s,]+/);
+    const marked = !!zip || stateMatch[1].includes(',') || !isSuffix(stateMatch[2]) || before.slice(2).some(isSuffix);
+    if (marked) {
+      state = stateMatch[2].toUpperCase();
+      rest = rest.slice(0, stateMatch.index).trim();
+    }
+  }
+  rest = rest.replace(/,\s*$/, '');
+
+  const commaParts = rest.split(',').map((part) => part.trim()).filter(Boolean);
+  if (commaParts.length > 1) {
+    return { street: commaParts[0], city: commaParts[commaParts.length - 1], state, zip };
+  }
+  const tokens = rest.split(' ').filter(Boolean);
+  let end = -1;
+  for (let index = tokens.length - 1; index >= 1; index -= 1) {
+    if (isSuffix(tokens[index])) { end = index; break; }
+  }
+  if (end < 0) return { street: rest, city: '', state, zip };
+  // Keep a direction ("St NW") or unit ("Dr Apt 4", "Ave #12") with the street.
+  if (DIRECTIONS.has(String(tokens[end + 1] || '').toLowerCase())) end += 1;
+  const unit = String(tokens[end + 1] || '').toLowerCase().replace(/\./g, '');
+  if (UNIT_WORDS.has(unit) && tokens[end + 2]) end += 2;
+  else if (/^#\w/.test(unit)) end += 1;
+  return { street: tokens.slice(0, end + 1).join(' '), city: tokens.slice(end + 1).join(' '), state, zip };
+}
+
+/**
+ * The row that lets someone add the address they typed when the map lookup
+ * does not know the house (new construction, a brand-new street). It carries
+ * no location; the lead form finds one or uses the phone's.
+ */
+export function typedAddressResult(rawQuery) {
+  const query = String(rawQuery || '').replace(/\s+/g, ' ').trim();
+  // A house number, then a street with at least two letters in a row: a phone
+  // number or "12 5" is not an address.
+  if (!/^\d+[A-Za-z]?\s+(?=.*[A-Za-z]{2})\S.{2,}/.test(query)) return null;
+  return { type: 'address', source: 'typed', name: query, formatted_address: query, ...parseTypedAddress(query), lat: null, lng: null };
+}
+
+const houseNumberOf = (street) => String(street || '').trim().match(/^\d+[A-Za-z]?(?=\s|$)/)?.[0].toLowerCase() || '';
+
+/**
+ * Ranked results plus the typed-address row, when the search is a street
+ * address the map lookup did not find. The row goes last, so stored records
+ * and found addresses are offered first, and it is left out when the lookup
+ * already returned that house number.
+ */
+export function withTypedAddress(results, rawQuery) {
+  const typed = typedAddressResult(rawQuery);
+  if (!typed) return results;
+  const number = houseNumberOf(typed.street);
+  const found = results.some((result) => result.type === 'address' && houseNumberOf(result.street) === number);
+  return found ? results : [...results, typed];
+}
+
 function matchStrength(candidate, normalizedQuery) {
   const value = normalizeSearchText(candidate);
   if (!value || !normalizedQuery) return 0;

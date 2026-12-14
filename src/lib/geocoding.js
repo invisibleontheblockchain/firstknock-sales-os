@@ -92,7 +92,9 @@ export async function geocodeAddress(value, {
   }
   const match = data.results[LOOKUP_ID];
   if (!match) {
-    throw new Error('We could not find that address. Check the street name, city, state, and ZIP, then try again.');
+    // `code` lets a caller offer another way to place the house (the lead form
+    // offers the phone's location) instead of only repeating this message.
+    throw Object.assign(new Error('We could not find that address. Check the street name, city, state, and ZIP, then try again.'), { code: 'address_not_found' });
   }
   const lat = parseCoordinate(match.lat, -90, 90);
   const lng = parseCoordinate(match.lng, -180, 180);

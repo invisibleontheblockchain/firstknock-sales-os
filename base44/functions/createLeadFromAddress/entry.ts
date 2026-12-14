@@ -9,6 +9,30 @@ import {
 import { tenantManagerId, toEntityArray as toArray } from '../../shared/accountTenancy.js';
 
 const DUPLICATE_SCAN_LIMIT = 400;
+const SERVICE_CREATOR = /^service\+[^@\s]+@no-reply\.base44\.com$/i;
+// Server-created team records every member of a team can load. Keep in step
+// with addStopToRoute and getRoutePropertiesByHashes.
+const TEAM_RECORD_SOURCES = ['csv_import', 'redfin_csv', 'manual'];
+const normalized = (value) => String(value || '').trim().toLowerCase();
+
+/**
+ * Whether an existing record is this team's copy of the door: one the server
+ * created for the team (lead or import), or one the manager created.
+ *
+ * Only such a record is "already in FirstKnock" for the caller. The same
+ * address saved by another company is theirs: returning it would show this
+ * team another company's customer, and a rep could never put it on a route,
+ * because a route only takes records the whole team can load.
+ */
+export function isTeamCopy(row, managerId, managerEmail) {
+  if (!managerId) return !row?.manager_id;
+  const creator = normalized(row?.created_by);
+  if (SERVICE_CREATOR.test(creator)) {
+    return String(row?.manager_id || '') === String(managerId) && TEAM_RECORD_SOURCES.includes(row?.data_source);
+  }
+  return !!managerEmail && creator === normalized(managerEmail)
+    && (!row?.manager_id || String(row.manager_id) === String(managerId));
+}
 
 function leadAddressHash(dedupeKey) {
   return createHash('sha256').update(`manual_lead|${dedupeKey}`).digest('hex');
@@ -34,14 +58,18 @@ Deno.serve(async (req) => {
     const dedupeKey = addressDedupeKey({ address, zip });
     const addressHash = leadAddressHash(dedupeKey);
     const managerId = tenantManagerId(user);
+    const properties = base44.asServiceRole.entities.MasterProperty;
+    const managerEmail = !managerId ? ''
+      : String(managerId) === String(user.id) ? String(user.email || '')
+        : String((await base44.asServiceRole.entities.User.get(managerId).catch(() => null))?.email || '');
+    const teamCopy = (row) => isTeamCopy(row, managerId, managerEmail);
 
     // Server-side duplicate protection. A client-side check alone cannot stop
-    // two devices creating the same lead at once.
+    // two devices creating the same lead at once. The hash is the same for
+    // every company, so the match must also be this team's record.
     const existingByHash = toArray(
-      await base44.asServiceRole.entities.MasterProperty
-        .filter({ address_hash: addressHash }, '-created_date', 1)
-        .catch(() => [])
-    )[0] || null;
+      await properties.filter({ address_hash: addressHash }, '-created_date', 50).catch(() => [])
+    ).find(teamCopy) || null;
     if (existingByHash) {
       return Response.json({ success: true, duplicate: true, property: existingByHash });
     }
@@ -57,17 +85,18 @@ Deno.serve(async (req) => {
 
     // Second duplicate pass against already-stored doors on the same street/ZIP,
     // so an imported provider record is reused instead of duplicated.
-    const sameStreet = toArray(
-      await base44.asServiceRole.entities.MasterProperty
-        .filter({ house_number: houseNumber }, '-created_date', DUPLICATE_SCAN_LIMIT)
-        .catch(() => [])
-    );
-    const duplicate = sameStreet.find((row) => (
+    const scans = !managerId ? [{ house_number: houseNumber }] : [
+      { house_number: houseNumber, manager_id: managerId },
+      ...(managerEmail ? [{ house_number: houseNumber, created_by: managerEmail }] : []),
+    ];
+    const sameStreet = (await Promise.all(scans.map((scan) => properties
+      .filter(scan, '-created_date', DUPLICATE_SCAN_LIMIT).then(toArray).catch(() => [])))).flat();
+    const duplicate = sameStreet.find((row) => teamCopy(row) && (
       addressDedupeKey({ address: row.full_address || row.address || `${row.house_number} ${row.street_name}`, zip: row.zip_code || row.zip }) === dedupeKey
     ));
     if (duplicate) return Response.json({ success: true, duplicate: true, property: duplicate });
 
-    const created = await base44.asServiceRole.entities.MasterProperty.create({
+    const created = await properties.create({
       address_hash: addressHash,
       house_number: houseNumber,
       street_name: streetName,

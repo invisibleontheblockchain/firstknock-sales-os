@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { classifyQuery, groupResults, rankResults, MIN_SEARCH_LENGTH } from './searchQuery';
+import { classifyQuery, groupResults, rankResults, withTypedAddress, MIN_SEARCH_LENGTH } from './searchQuery';
 import { searchInternalRecords } from './internalSearchClient';
 import { searchCities, searchCounties, searchExternalAddresses } from './geoSearchService';
 
@@ -125,11 +125,14 @@ export default function useUnifiedMapSearch({
       // A response for an older query must never replace newer results.
       if (requestIdRef.current !== requestId) return;
 
-      const ranked = rankResults(collected, intent.query, { limit });
+      const found = rankResults(collected, intent.query, { limit });
+      // The map lookup does not know every house (new construction, brand-new
+      // streets), so a typed street address can always be added by hand.
+      const ranked = enableExternalAddresses ? withTypedAddress(found, intent.query) : found;
       cacheRef.current.set(intent.query, { results: ranked, at: Date.now(), geocoderError: externalError });
       if (cacheRef.current.size > 30) cacheRef.current.delete(cacheRef.current.keys().next().value);
       setResults(ranked);
-      setError(ranked.length === 0 ? internalError : '');
+      setError(found.length === 0 ? internalError : '');
       setGeocoderError(externalError);
       setLoading(false);
     }, debounceMs);
