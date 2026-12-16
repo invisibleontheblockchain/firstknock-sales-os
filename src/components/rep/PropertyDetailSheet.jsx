@@ -255,13 +255,20 @@ export default function PropertyDetailSheet({
         }
     };
 
+    // The sheet fills the page area it is shown in (between the app header and
+    // the bottom navigation) and never more, and everything under its own
+    // header scrolls. It used to be sized from the screen (86vh, anchored 5rem
+    // above the bottom of the viewport), which is taller than the page area: on
+    // a house with a note and history the extra height went up underneath the
+    // app header, taking the top of the outcome buttons with it, and because
+    // the sheet believed everything fitted there was nothing to scroll.
     return (
-        <div className="fixed inset-x-0 top-0 bottom-20 z-[60] flex flex-col justify-end bg-black/70 backdrop-blur-sm" onClick={onClose}>
+        <div className="absolute inset-0 z-[60] flex flex-col justify-end bg-black/70 backdrop-blur-sm" onClick={onClose}>
             <div 
-                className="bg-[#050505]/95 backdrop-blur-2xl rounded-t-[2rem] border-t border-white/10 max-h-[86vh] flex flex-col animate-in slide-in-from-bottom duration-300 shadow-[0_-24px_80px_rgba(0,0,0,0.75)]"
+                className="bg-[#050505]/95 backdrop-blur-2xl rounded-t-[2rem] border-t border-white/10 max-h-[calc(100%-0.5rem)] min-h-0 flex flex-col animate-in slide-in-from-bottom duration-300 shadow-[0_-24px_80px_rgba(0,0,0,0.75)]"
                 onClick={e => e.stopPropagation()}
             >
-                <header className="sticky top-0 z-50 border-b border-white/10 bg-[#050505]/95 px-3 py-3 backdrop-blur-2xl">
+                <header className="shrink-0 border-b border-white/10 bg-[#050505]/95 px-3 py-3 backdrop-blur-2xl">
                     <div className="flex items-center gap-3">
                         <button onClick={onClose} className="flex h-10 shrink-0 items-center gap-1 rounded-full bg-white/[0.06] px-3 text-xs font-bold text-white/85 active:scale-95 transition-all hover:bg-white/[0.10]">
                             <ChevronLeft className="w-4 h-4" /> Back
@@ -294,7 +301,7 @@ export default function PropertyDetailSheet({
                     )}
                 </header>
 
-                <div className="flex-1 overflow-y-auto">
+                <div className="min-h-0 flex-1 overflow-y-auto">
 
                 {/* Quick Outcome */}
                 <div className="px-5 pb-3">
