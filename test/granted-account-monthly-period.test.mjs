@@ -60,7 +60,7 @@ function loadEndpoint() {
 
 const api = loadEndpoint();
 const CHRISTIAN = { id: '6978c7229935cf40cde25086', email: 'christian@nativapest.com' };
-const CHRISTIAN_LIMIT = 1000;
+const CHRISTIAN_LIMIT = UNLIMITED_PROPERTY_CAP;
 
 // precision_usage_recorded_at is what makes jobUsage honour the explicit
 // count; without it a completed job falls back to legacy count fields and
@@ -119,7 +119,7 @@ test('GRANT-03 a drawn area can still request properties', () => {
     assert.equal(requestable([], 500), 500);
 });
 
-test('GRANT-04 this month’s usage tracks against Christian’s 1,000-property ceiling', () => {
+test('GRANT-04 this month’s usage tracks against Christian’s uncapped ceiling', () => {
     const entitlement = api.betaPrecisionEvidence(CHRISTIAN);
     const usage = api.calculateUsage([paidJob(400, entitlement)], entitlement);
     assert.equal(usage.used, 400);

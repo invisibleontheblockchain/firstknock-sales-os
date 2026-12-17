@@ -9,12 +9,12 @@ function normalizeAccountEmail(value) {
 }
 var PRECISION_GRANTS = /* @__PURE__ */ new Map([
   ["invisibleontheblockchain@gmail.com", UNLIMITED_PROPERTY_CAP],
-  ["christian@nativapest.com", 1e3],
+  ["christian@nativapest.com", UNLIMITED_PROPERTY_CAP],
   ["devinfgalligan@gmail.com", 1e3]
 ]);
 var PRECISION_GRANTS_BY_USER_ID = /* @__PURE__ */ new Map([
   // christian@nativapest.com
-  ["6978c7229935cf40cde25086", 1e3],
+  ["6978c7229935cf40cde25086", UNLIMITED_PROPERTY_CAP],
   // devinfgalligan@gmail.com
   ["69fb8c76e8bf4b0b31e8d4f9", 1e3]
 ]);
