@@ -135,8 +135,16 @@ test('CSV uses Lob field names and escapes values', () => {
   assert.equal(line, '"Smith, ""Jay""",,2135 Bamboo St,,Mesquite,TX,75150,US,Route A,ELIGIBLE,h1');
 });
 
-test('access: admins always, managers only when allowed, reps never', () => {
-  assert.deepEqual(lob.directMailAccess({ role: 'admin', email: 'a@x.com' }), { allowed: true, reason: 'admin' });
+test('access: strictly allowlisted managers/admins only, never by admin role alone, reps never', () => {
+  assert.deepEqual(lob.directMailAccess({ role: 'admin', email: 'a@x.com' }), { allowed: false, reason: 'not_enabled' });
+  assert.deepEqual(
+    lob.directMailAccess({ role: 'admin', app_role: 'manager', email: 'other-admin@x.com' }, 'christian@nativapest.com'),
+    { allowed: false, reason: 'not_enabled' },
+  );
+  assert.deepEqual(
+    lob.directMailAccess({ role: 'admin', app_role: 'manager', email: 'Christian@nativapest.com' }, 'christian@nativapest.com'),
+    { allowed: true, reason: 'allowlisted' },
+  );
   assert.equal(lob.directMailAccess({ app_role: 'manager', email: 'm@x.com' }).allowed, false);
   assert.equal(lob.directMailAccess({ app_role: 'manager', email: 'M@x.com' }, 'other@x.com, m@x.com').allowed, true);
   assert.equal(lob.directMailAccess({ app_role: 'manager', email: 'm@x.com' }, '*').allowed, true);
@@ -309,6 +317,20 @@ test('capability reports access, configuration and key mode without leaking the 
   const denied = await closed(post({ action: 'send', batch_id: 'dm_batch_0001', recipients: [] }));
   assert.equal(denied.status, 403);
   assert.equal((await denied.json()).error, 'direct_mail_not_enabled');
+
+  const otherAdmin = { id: 'adm2', email: 'invisibleontheblockchain@gmail.com', role: 'admin', app_role: 'manager', is_owner: true };
+  const adminBlocked = loadHandler({
+    env: { LOB_API_KEY: 'live_secret', LOB_DIRECT_MAIL_ALLOWED_EMAILS: 'christian@nativapest.com' },
+    base44: fakeBase44({ user: otherAdmin }),
+    fetchImpl: async () => { throw new Error('no network'); },
+  });
+  const adminBlockedCap = await (await adminBlocked(post({ action: 'capability' }))).json();
+  assert.equal(adminBlockedCap.allowed, false);
+  assert.equal(adminBlockedCap.configured, false);
+  assert.equal(adminBlockedCap.lob_mode, null);
+  const adminBlockedHistory = await adminBlocked(post({ action: 'history' }));
+  assert.equal(adminBlockedHistory.status, 403);
+  assert.equal((await adminBlockedHistory.json()).error, 'direct_mail_not_enabled');
 });
 
 test('send rebuilds each address on the server, posts it to Lob, retries 429, and records the batch', async () => {
