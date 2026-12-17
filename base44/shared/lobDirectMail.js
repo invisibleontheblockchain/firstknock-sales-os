@@ -367,16 +367,17 @@ function isManagerLike(user) {
 }
 
 /**
- * Who may push homes into FirstKnock's Lob account. Base44 admins always can.
- * LOB_DIRECT_MAIL_ALLOWED_EMAILS widens access: a comma-separated list of
- * manager emails, or "*" for every manager account. Unset, only admins see it.
+ * Who may push homes into the connected Lob account.
+ * Access is strictly controlled by LOB_DIRECT_MAIL_ALLOWED_EMAILS: a
+ * comma-separated list of manager emails, or "*" for every manager account.
+ * When unset or empty, direct mail is disabled for all accounts (including
+ * Base44 admins).
  */
 export function directMailAccess(user, allowedEmailsSetting = '') {
     if (!user) return { allowed: false, reason: 'unauthenticated' };
-    const accountRole = String(user.role || user.data?.role || '').toLowerCase();
-    if (accountRole === 'admin') return { allowed: true, reason: 'admin' };
     if (!isManagerLike(user)) return { allowed: false, reason: 'manager_required' };
     const setting = String(allowedEmailsSetting || '').trim();
+    if (!setting) return { allowed: false, reason: 'not_enabled' };
     if (setting === '*') return { allowed: true, reason: 'all_managers' };
     const allowed = new Set(setting.split(/[\s,;]+/).map((email) => email.trim().toLowerCase()).filter(Boolean));
     const email = String(user.email || '').trim().toLowerCase();

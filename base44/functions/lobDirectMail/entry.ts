@@ -15,9 +15,10 @@ import { tenantManagerId, toEntityArray } from '../../shared/accountTenancy.js';
 //
 // Secrets (Base44 dashboard -> Secrets):
 //   LOB_API_KEY                      Lob secret key, test_... or live_...
-//   LOB_DIRECT_MAIL_ALLOWED_EMAILS   Optional. Comma-separated manager emails
-//                                    allowed to send, or "*" for every manager.
-//                                    Base44 admins are always allowed.
+//   LOB_DIRECT_MAIL_ALLOWED_EMAILS   Required to enable access. Comma-separated
+//                                    manager emails allowed to send, or "*" for
+//                                    every manager. Unset disables direct mail
+//                                    for all accounts (including Base44 admins).
 
 const LOB_ADDRESSES_URL = 'https://api.lob.com/v1/addresses';
 const LOB_TIMEOUT_MS = 9_000;

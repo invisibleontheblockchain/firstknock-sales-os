@@ -137,8 +137,8 @@ export default function ListPage() {
     const myRepIdsKey = myRepIds.join(',');
     // A Team Lead sees the same team results as the manager (Nick, Nov 2026).
     const managerAnalytics = isManagerAccount(user) || isTeamLeadUser(user);
-    // Direct mail pushes route homes into FirstKnock's Lob account, so the
-    // backend decides who sees it (Base44 admins, or LOB_DIRECT_MAIL_ALLOWED_EMAILS).
+    // Direct mail pushes route homes into the connected Lob account, so the
+    // backend decides who sees it (strictly via LOB_DIRECT_MAIL_ALLOWED_EMAILS).
     // It is asked for only on a manager's own account: for a Team Lead the
     // question is never sent, so the tab can never appear.
     const { data: directMailCapability } = useQuery({
@@ -146,7 +146,7 @@ export default function ListPage() {
         queryFn: getDirectMailCapability,
         enabled: userReady && isManagerAccount(user),
         staleTime: 1000 * 60 * 10,
-        retry: false,
+        retry: 2,
     });
     const directMailEnabled = managerAnalytics && directMailCapability?.allowed === true;
     const { data: salesTeamMembersRaw = [], isLoading: salesMembersLoading } = useQuery({
