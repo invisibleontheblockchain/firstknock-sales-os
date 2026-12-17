@@ -35,7 +35,7 @@ export default function RepAnalyticsHeader({
   return (
     <div className={`px-3 md:px-6 pt-4 pb-3 max-w-7xl mx-auto ${showDateControls ? '' : 'md:hidden'}`}>
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div className="flex w-full min-w-0 items-center gap-2 md:w-auto">
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 md:w-auto md:flex-nowrap">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="w-9 h-9 md:w-10 md:h-10 rounded-xl bg-gradient-to-br from-white/10 to-white/5 border border-white/10 flex items-center justify-center shrink-0">
               <BarChart3 className="w-4 h-4 md:w-5 md:h-5 text-white" />
@@ -54,38 +54,40 @@ export default function RepAnalyticsHeader({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenRouteAnalytics}
-            aria-pressed={routeAnalyticsActive}
-            aria-controls="analytics-results"
-            className={`md:hidden min-h-10 shrink-0 rounded-lg px-2.5 text-[10px] font-bold transition-colors flex items-center gap-1.5 ${
-              routeAnalyticsActive
-                ? 'bg-white text-black shadow-lg shadow-white/10'
-                : 'border border-white/[0.07] bg-white/[0.03] text-gray-300 hover:text-white hover:bg-white/[0.06]'
-            }`}
-          >
-            <Navigation className="h-3.5 w-3.5 shrink-0" />
-            Route analytics
-          </button>
-
-          {onOpenDirectMail && (
+          <div className="flex shrink-0 items-center gap-1.5 md:hidden">
             <button
               type="button"
-              onClick={onOpenDirectMail}
-              aria-pressed={directMailActive}
+              onClick={onOpenRouteAnalytics}
+              aria-pressed={routeAnalyticsActive}
               aria-controls="analytics-results"
-              aria-label="Direct mail"
               className={`md:hidden min-h-10 shrink-0 rounded-lg px-2.5 text-[10px] font-bold transition-colors flex items-center gap-1.5 ${
-                directMailActive
+                routeAnalyticsActive
                   ? 'bg-white text-black shadow-lg shadow-white/10'
                   : 'border border-white/[0.07] bg-white/[0.03] text-gray-300 hover:text-white hover:bg-white/[0.06]'
               }`}
             >
-              <Mail className="h-3.5 w-3.5 shrink-0" />
-              Mail
+              <Navigation className="h-3.5 w-3.5 shrink-0" />
+              Route analytics
             </button>
-          )}
+
+            {onOpenDirectMail && (
+              <button
+                type="button"
+                onClick={onOpenDirectMail}
+                aria-pressed={directMailActive}
+                aria-controls="analytics-results"
+                aria-label="Direct mail"
+                className={`md:hidden min-h-10 shrink-0 rounded-lg px-2.5 text-[10px] font-bold transition-colors flex items-center gap-1.5 ${
+                  directMailActive
+                    ? 'bg-white text-black shadow-lg shadow-white/10'
+                    : 'border border-[#2EEB57]/40 bg-[#2EEB57]/15 text-[#39FF4A] hover:bg-[#2EEB57]/25'
+                }`}
+              >
+                <Mail className="h-3.5 w-3.5 shrink-0" />
+                Direct Mail
+              </button>
+            )}
+          </div>
         </div>
 
         {showDateControls && (

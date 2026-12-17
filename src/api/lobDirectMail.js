@@ -36,7 +36,7 @@ async function call(action, payload = {}, timeoutMs = 45_000) {
   }
 }
 
-export const getDirectMailCapability = () => call('capability', {}, 15_000);
+export const getDirectMailCapability = () => call('capability', {}, 20_000);
 export const getDirectMailHistory = () => call('history', {}, 20_000);
 export const checkDirectMailSent = (addressHashes) => call('check_sent', { address_hashes: addressHashes }, 30_000);
 export const sendDirectMailChunk = ({ batchId, recipientMode, recipients }) => call('send', {

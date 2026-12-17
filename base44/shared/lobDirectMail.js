@@ -380,7 +380,7 @@ export function directMailAccess(user, allowedEmailsSetting = '') {
     if (!setting) return { allowed: false, reason: 'not_enabled' };
     if (setting === '*') return { allowed: true, reason: 'all_managers' };
     const allowed = new Set(setting.split(/[\s,;]+/).map((email) => email.trim().toLowerCase()).filter(Boolean));
-    const email = String(user.email || '').trim().toLowerCase();
+    const email = String(user.email || user.data?.email || '').trim().toLowerCase();
     return email && allowed.has(email)
         ? { allowed: true, reason: 'allowlisted' }
         : { allowed: false, reason: 'not_enabled' };

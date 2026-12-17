@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, BarChart3, DollarSign, Loader2, Mail, Navigation, Sparkles } from 'lucide-react';
@@ -71,7 +71,13 @@ function isPersonalAppointmentForUser(appointment, user, repIds = []) {
 }
 
 export default function ListPage() {
-    const [activeTab, setActiveTab] = useState('performance');
+    const initialTabParam = useMemo(() => {
+        if (typeof window === 'undefined') return '';
+        return String(new URLSearchParams(window.location.search).get('tab') || '').trim().toLowerCase();
+    }, []);
+    const [activeTab, setActiveTab] = useState(() => (
+        ['performance', 'advanced', 'sales', 'routes'].includes(initialTabParam) ? initialTabParam : 'performance'
+    ));
     const { wins } = useOutcomeVocabulary();
     const [dateDays, setDateDays] = useState(30);
     const [selectedDate, setSelectedDate] = useState(null);
@@ -142,13 +148,22 @@ export default function ListPage() {
     // It is asked for only on a manager's own account: for a Team Lead the
     // question is never sent, so the tab can never appear.
     const { data: directMailCapability } = useQuery({
-        queryKey: ['lobDirectMail', 'capability', user?.id],
+        queryKey: ['lobDirectMail', 'capability', user?.id, userEmail],
         queryFn: getDirectMailCapability,
         enabled: userReady && isManagerAccount(user),
-        staleTime: 1000 * 60 * 10,
-        retry: 2,
+        staleTime: 0,
+        refetchOnMount: 'always',
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
+        retry: 3,
     });
     const directMailEnabled = managerAnalytics && directMailCapability?.allowed === true;
+
+    useEffect(() => {
+        if (initialTabParam === 'direct-mail' && directMailEnabled) {
+            setActiveTab('direct-mail');
+        }
+    }, [initialTabParam, directMailEnabled]);
     const { data: salesTeamMembersRaw = [], isLoading: salesMembersLoading } = useQuery({
         queryKey: ['teamMembers', 'salesManager', tenantManagerId, userEmail],
         queryFn: async () => {

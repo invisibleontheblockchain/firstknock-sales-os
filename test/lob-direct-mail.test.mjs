@@ -145,6 +145,10 @@ test('access: strictly allowlisted managers/admins only, never by admin role alo
     lob.directMailAccess({ role: 'admin', app_role: 'manager', email: 'Christian@nativapest.com' }, 'christian@nativapest.com'),
     { allowed: true, reason: 'allowlisted' },
   );
+  assert.deepEqual(
+    lob.directMailAccess({ app_role: 'manager', data: { email: 'christian@nativapest.com' } }, 'christian@nativapest.com'),
+    { allowed: true, reason: 'allowlisted' },
+  );
   assert.equal(lob.directMailAccess({ app_role: 'manager', email: 'm@x.com' }).allowed, false);
   assert.equal(lob.directMailAccess({ app_role: 'manager', email: 'M@x.com' }, 'other@x.com, m@x.com').allowed, true);
   assert.equal(lob.directMailAccess({ app_role: 'manager', email: 'm@x.com' }, '*').allowed, true);
@@ -468,7 +472,14 @@ test('Direct Mail is the fourth Analytics tab, beside Routes, and only for allow
   assert.match(listSource, /activeTab === 'direct-mail' && directMailEnabled/);
   assert.match(listSource, /<DirectMailPanel routes=\{savedRoutes\} user=\{user\} capability=\{directMailCapability\} \/>/);
 
+  assert.match(listSource, /staleTime:\s*0/);
+  assert.match(listSource, /refetchOnMount:\s*'always'/);
+  assert.match(listSource, /refetchOnWindowFocus:\s*true/);
+  assert.match(listSource, /refetchOnReconnect:\s*true/);
+  assert.match(listSource, /initialTabParam === 'direct-mail' && directMailEnabled/);
+
   const headerSource = readSource('src/components/analytics/rep/RepAnalyticsHeader.jsx');
+  assert.match(headerSource, /flex-wrap items-center justify-between/);
   assert.match(headerSource, /\{onOpenDirectMail && \(/);
   assert.match(headerSource, /aria-pressed=\{directMailActive\}/);
 
