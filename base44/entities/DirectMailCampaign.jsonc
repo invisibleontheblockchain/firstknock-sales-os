@@ -1,0 +1,236 @@
+{
+  "name": "DirectMailCampaign",
+  "type": "object",
+  "properties": {
+    "manager_id": {
+      "type": "string",
+      "description": "Workspace (manager user ID) that owns and pays for the mailing"
+    },
+    "name": {
+      "type": "string"
+    },
+    "design_id": {
+      "type": "string"
+    },
+    "design_version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "design_hash": {
+      "type": "string"
+    },
+    "design": {
+      "type": "object",
+      "description": "Snapshot of the approved design document this mailing prints"
+    },
+    "size": {
+      "type": "string",
+      "enum": [
+        "4x6",
+        "6x9"
+      ]
+    },
+    "audience": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "area",
+            "pull",
+            "routes"
+          ]
+        },
+        "polygon": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "lat": {
+                "type": "number"
+              },
+              "lng": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "moved_within_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "home_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "route_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fetch_job_id": {
+          "type": "string"
+        },
+        "area_sq_mi": {
+          "type": "number"
+        }
+      },
+      "description": "How the recipients were chosen"
+    },
+    "recipient_mode": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "resident"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "building",
+        "awaiting_payment",
+        "ready",
+        "sending",
+        "sent",
+        "cancelled"
+      ],
+      "description": "building -> awaiting_payment -> ready -> sending -> sent, or cancelled"
+    },
+    "payment_required": {
+      "type": "boolean"
+    },
+    "payment_status": {
+      "type": "string",
+      "enum": [
+        "not_required",
+        "unpaid",
+        "paid"
+      ]
+    },
+    "price_per_card_cents": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "piece_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Recipients when the mailing was priced"
+    },
+    "amount_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "piece_count x price_per_card_cents"
+    },
+    "amount_paid_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Stripe total, including any tax"
+    },
+    "refunded_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Refunded for paid cards that could not be mailed"
+    },
+    "stripe_checkout_session_id": {
+      "type": "string"
+    },
+    "stripe_payment_intent_id": {
+      "type": "string"
+    },
+    "paid_at": {
+      "type": "string"
+    },
+    "lob_mode": {
+      "type": "string",
+      "enum": [
+        "test",
+        "live",
+        "unknown"
+      ],
+      "description": "Lob key mode when the mailing was priced"
+    },
+    "lob_front_template_id": {
+      "type": "string"
+    },
+    "lob_back_template_id": {
+      "type": "string"
+    },
+    "promo_code": {
+      "type": "string",
+      "description": "Printed on the card when the design shows a promo code"
+    },
+    "phone": {
+      "type": "string",
+      "description": "Phone number merged into the card"
+    },
+    "from_address": {
+      "type": "object",
+      "description": "Return address snapshot in Lob field names"
+    },
+    "submitted_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "not_mailed_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "needs_review_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "created_by_user_id": {
+      "type": "string"
+    },
+    "created_by_email": {
+      "type": "string"
+    },
+    "sent_at": {
+      "type": "string"
+    },
+    "cancelled_at": {
+      "type": "string"
+    },
+    "last_error": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "manager_id",
+    "name",
+    "status",
+    "size"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.manager_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

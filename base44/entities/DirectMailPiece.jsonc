@@ -1,0 +1,138 @@
+{
+  "name": "DirectMailPiece",
+  "type": "object",
+  "properties": {
+    "manager_id": {
+      "type": "string",
+      "description": "Workspace (manager user ID) the piece was mailed for"
+    },
+    "campaign_id": {
+      "type": "string"
+    },
+    "address_hash": {
+      "type": "string",
+      "description": "FirstKnock address hash of the home"
+    },
+    "mail_key": {
+      "type": "string",
+      "description": "Normalized mailbox key; a workspace never mails the same key twice"
+    },
+    "route_id": {
+      "type": "string"
+    },
+    "to_name": {
+      "type": "string"
+    },
+    "to_company": {
+      "type": "string"
+    },
+    "to_line1": {
+      "type": "string"
+    },
+    "to_line2": {
+      "type": "string"
+    },
+    "to_city": {
+      "type": "string"
+    },
+    "to_state": {
+      "type": "string"
+    },
+    "to_zip": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "submitted",
+        "mailed",
+        "in_transit",
+        "in_local_area",
+        "processed_for_delivery",
+        "re_routed",
+        "delivered",
+        "returned",
+        "failed",
+        "skipped",
+        "cancelled",
+        "needs_review"
+      ]
+    },
+    "lob_postcard_id": {
+      "type": "string",
+      "description": "Lob postcard ID (psc_...)"
+    },
+    "lob_mode": {
+      "type": "string",
+      "enum": [
+        "test",
+        "live",
+        "unknown"
+      ]
+    },
+    "idempotency_key": {
+      "type": "string",
+      "description": "Sent to Lob as Idempotency-Key so a retry never mails twice"
+    },
+    "expected_delivery_date": {
+      "type": "string"
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failure_code": {
+      "type": "string"
+    },
+    "failure_message": {
+      "type": "string"
+    },
+    "last_event_type": {
+      "type": "string"
+    },
+    "last_event_at": {
+      "type": "string"
+    },
+    "price_cents": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "manager_id",
+    "campaign_id",
+    "address_hash",
+    "mail_key",
+    "status"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.manager_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

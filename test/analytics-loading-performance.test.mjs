@@ -139,7 +139,12 @@ test('route statistics index 5000 logs once instead of rescanning them for all 5
 test('Analytics does not make performance or route progress wait on geometry or forced auth refresh', () => {
   const source = readFileSync(new URL('../src/pages/List.jsx', import.meta.url), 'utf8');
   assert.match(source, /response_mode: 'analytics_summary'/);
-  assert.doesNotMatch(source, /refetchOnMount: 'always'/);
+  // Analytics data must not be force-refetched on mount. The one deliberate
+  // exception is the small Direct Mail capability check, which has to notice an
+  // allowlist change straight away (test/lob-direct-mail.test.mjs requires it).
+  const capabilityCheck = /queryKey: \['lobDirectMail', 'capability'[\s\S]*?const directMailEnabled/;
+  assert.match(source, capabilityCheck);
+  assert.doesNotMatch(source.replace(capabilityCheck, ''), /refetchOnMount: 'always'/);
   assert.doesNotMatch(source, /logs\.filter\(\(log\) => log\.address_hash === property\.address_hash\)/);
   assert.match(source, /<RouteProgress routes=\{savedRoutes\}/);
   assert.match(source, /\(isSalesTab && legacySalesRoutes\.length > 0\)/);
