@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { Suspense, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { AlertTriangle, CheckCircle2, Download, Loader2, Mail, Search, Send, X } from 'lucide-react';
@@ -38,6 +38,9 @@ import {
     selectDirectMailRecipients,
 } from '../../../base44/shared/lobDirectMail.js';
 
+// Postcards bring the map and the designer with them, so they load on demand.
+const PostcardCampaigns = React.lazy(() => import('@/components/analytics/mail/PostcardCampaigns'));
+
 const QUICK_COUNTS = [100, 250, 500, 1000];
 const PREVIEW_ROWS = 25;
 
@@ -76,7 +79,34 @@ function ModeBadge({ mode }) {
     return null;
 }
 
+// Direct Mail has two jobs. "Postcards" designs, prices, prints and mails a
+// card to each home (New Mover Mail). "Address book" is the original export:
+// it only adds route homes to the Lob address book for mailings built in Lob.
 export default function DirectMailPanel({ routes = [], user, capability }) {
+    const [mode, setMode] = useState('postcards');
+    return (
+        <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Direct mail">
+                <button type="button" role="radio" aria-checked={mode === 'postcards'} onClick={() => setMode('postcards')} className={chip(mode === 'postcards')}>
+                    <span className="flex items-center gap-1.5"><Send className="h-3.5 w-3.5" /> Postcards</span>
+                </button>
+                <button type="button" role="radio" aria-checked={mode === 'address-book'} onClick={() => setMode('address-book')} className={chip(mode === 'address-book')}>
+                    <span className="flex items-center gap-1.5"><Mail className="h-3.5 w-3.5" /> Address book</span>
+                </button>
+                <span className="ml-1"><ModeBadge mode={capability?.lob_mode || null} /></span>
+            </div>
+            {mode === 'postcards' ? (
+                <Suspense fallback={<p className={`${card} flex items-center gap-2 text-xs text-gray-400`}><Loader2 className="h-4 w-4 animate-spin" /> Loading postcards…</p>}>
+                    <PostcardCampaigns routes={routes} user={user} />
+                </Suspense>
+            ) : (
+                <AddressBookExport routes={routes} user={user} capability={capability} />
+            )}
+        </div>
+    );
+}
+
+function AddressBookExport({ routes = [], user, capability }) {
     const queryClient = useQueryClient();
     const [selectedIds, setSelectedIds] = useState(() => new Set());
     const [routeSearch, setRouteSearch] = useState('');
@@ -217,7 +247,7 @@ export default function DirectMailPanel({ routes = [], user, capability }) {
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h2 className="text-base font-black text-white">Direct Mail</h2>
+                            <h2 className="text-base font-black text-white">Lob address book</h2>
                             <ModeBadge mode={lobMode} />
                         </div>
                         <p className="text-xs text-gray-400">

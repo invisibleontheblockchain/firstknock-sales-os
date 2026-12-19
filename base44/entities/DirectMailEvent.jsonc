@@ -1,0 +1,68 @@
+{
+  "name": "DirectMailEvent",
+  "type": "object",
+  "properties": {
+    "manager_id": {
+      "type": "string",
+      "description": "Workspace (manager user ID) of the piece this event is about"
+    },
+    "campaign_id": {
+      "type": "string"
+    },
+    "piece_id": {
+      "type": "string"
+    },
+    "lob_event_id": {
+      "type": "string",
+      "description": "Lob event ID (evt_...); events are stored once"
+    },
+    "lob_postcard_id": {
+      "type": "string"
+    },
+    "event_type": {
+      "type": "string",
+      "description": "Lob event type, e.g. postcard.delivered"
+    },
+    "occurred_at": {
+      "type": "string"
+    },
+    "payload": {
+      "type": "object",
+      "description": "Raw Lob event"
+    }
+  },
+  "required": [
+    "manager_id",
+    "lob_event_id",
+    "event_type"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.manager_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

@@ -30,6 +30,7 @@
 | 🗺️ **Canvas territories** | Precompiled OpenStreetMap and Census evidence becomes connected, exclusive territories, delivered to reps as signed offline packages. |
 | 📱 **Field app** | Web, installable PWA, and native iOS and Android through Capacitor. Offline route cache, GPS proof of visit, photo capture, time clock and team chat. |
 | 💳 **Billing** | Stripe subscriptions, seats and metered Precision credits, reconciled against delivered work. |
+| 📬 **New Mover Mail** | Pick homes, design a postcard by describing it, approve a proof, pay per card, and FirstKnock prints and mails it through Lob and tracks delivery. See [docs/NEW_MOVER_MAIL.md](docs/NEW_MOVER_MAIL.md). |
 
 ---
 
@@ -75,7 +76,7 @@ flowchart TB
         direction LR
         AUTH["Auth<br/>email, OAuth, roles"]
         WF["Workflows<br/>schedules, entity triggers"]
-        FN["Functions<br/>124 Deno endpoints"]
+        FN["Functions<br/>132 Deno endpoints"]
         ENT[("Entities<br/>SavedRoute, InteractionLog,<br/>TeamMember, FetchJob,<br/>RouteOptimizationJob …")]
         SEC["Secrets"]
         WF -->|invoke| FN
@@ -118,7 +119,7 @@ flowchart TB
 |---|---|---|
 | **Frontend** | React 18 SPA built with Vite. TanStack Query caches server state. Leaflet and react-leaflet draw the map. Pages are lazy-loaded, and the page a signed-in device opened on is fetched while sign-in is still checking. | `src/` |
 | **Mobile** | The same build wrapped by Capacitor 8 (`com.firstknock.salesos`). `npm run mobile:build` builds and syncs. | `ios/`, `android/`, `capacitor.config.ts` |
-| **Backend** | Base44: auth, entity storage with row-level security, secrets, scheduled and entity-triggered workflows, and 124 Deno functions. Shared server code is imported by functions and, where it is pure, also by the app and the tests. | `base44/functions/*/entry.ts`, `base44/shared/`, `base44/entities/`, `base44/workflows/` |
+| **Backend** | Base44: auth, entity storage with row-level security, secrets, scheduled and entity-triggered workflows, and 132 Deno functions. Shared server code is imported by functions and, where it is pure, also by the app and the tests. | `base44/functions/*/entry.ts`, `base44/shared/`, `base44/entities/`, `base44/workflows/` |
 | **Homes** | Neon Postgres holds every property row and its workspace links. Functions reach it over HTTP with `@neondatabase/serverless`. | `setupNeonPropertyTables`, `getRouteCandidatesFromNeon` |
 | **Roads** | A private OSRM gateway (Chicago, US car graph `us-car-20261016`). FirstKnock calls its interactive lane with its own bearer key. Every request goes through one dispatcher that applies the concurrency cap, retries and deadlines. | `base44/shared/osrmProvider.js`, `osrmDispatcher.js` |
 | **Addresses** | Census (free) first, then Geocodio (paid). County NG911 road and address services where registered. OpenStreetMap for mapped driveways. Used only to find where a car can reach a door. | `routeAccessRecovery.js`, `censusGeocode.js`, `geocodioGeocode.js`, `countyRoad*.js`, `mappedDrivewayAccess.js` |
@@ -510,7 +511,7 @@ The fixture model is `scripts/benchmark-map-first-pins.mjs`. Real-account timing
 │   │                           progress, messages, working area, query client, auth
 │   └── api/base44Client.js     Base44 SDK client
 ├── base44/
-│   ├── functions/<name>/entry.ts   124 Deno functions (one folder each)
+│   ├── functions/<name>/entry.ts   132 Deno functions (one folder each)
 │   ├── shared/                 Server modules shared by functions, the app and tests:
 │   │                           osrm*, roadMatrix*, routeAccessRecovery, localDrivingNeighborhoods,
 │   │                           completeDrivingVerification, roadSearch*, routeOptimizationJobs …
@@ -645,6 +646,7 @@ Names only. Values live in the Base44 dashboard (server) or `.env.local` (client
 | Property data | `BATCH_DATA_API_KEY`, `BATCH_DATA_SANDBOX_KEY`, `BATCHDATA_WEBHOOK_URL`, `RENTCAST_API_KEY` |
 | Pipeline | `PIPELINE_SECRET`, `PRECISION_WATCHDOG_SECRET`, `PRECISION_DIAGNOSTIC_SECRET` |
 | Billing | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` |
+| Direct mail | `LOB_API_KEY`, `LOB_DIRECT_MAIL_ALLOWED_EMAILS`, `LOB_TEST_API_KEY` (proofs, once the main key is live), `LOB_WEBHOOK_SECRET`, optional `DIRECT_MAIL_PRICE_CENTS_4X6`, `DIRECT_MAIL_PRICE_CENTS_6X9`, `DIRECT_MAIL_BILLING` (`off` to skip in-app charging) |
 | Canvas | `CANVAS_DATABASE_URL`, `CANVAS_ANALYSIS_SERVICE_URL`, `CANVAS_ANALYSIS_SERVICE_TOKEN`, `CANVAS_PACKAGE_SIGNING_PRIVATE_KEY` (+ `_FORMAT`), `CANVAS_PACKAGE_SIGNING_PUBLIC_KEY` (+ `_FORMAT`), `CANVAS_PACKAGE_SIGNING_KEY_ID`, `CANVAS_DEPLOYMENT_SIGNING_SECRET`, `CANVAS_OPERATIONAL_MIGRATION_SECRET`, `CANVAS_EVIDENCE_MANIFEST_URL`, `CANVAS_EVIDENCE_MANIFEST_PUBLIC_KEY` |
 | FieldRoutes | `FIELDROUTES_ENCRYPTION_KEY`, `FIELDROUTES_WORKER_SECRET`, `FIELDROUTES_MIGRATION_SECRET`, `FIELDROUTES_ENABLE_CUSTOMER_DATALINK`, `FIELDROUTES_CANVAS_ENABLED` |
 | Platform | `BASE44_APP_ID`, `BASE44_APP_URL` |
@@ -686,7 +688,7 @@ These rules are deliberate. Tests pin most of them.
 ## 13. Reference: functions, entities, workflows
 
 <details>
-<summary><b>Base44 functions (124), by area</b></summary>
+<summary><b>Base44 functions (132), by area</b></summary>
 
 | Area | Functions |
 |---|---|
@@ -700,6 +702,7 @@ These rules are deliberate. Tests pin most of them.
 | Billing | `createCheckoutSession`, `createPortalSession`, `createCardSetupSession`, `stripeWebhook`, `updateSubscriptionSeats`, `diagnoseKnockBilling` |
 | AI and analytics | `analyzeRouteInsights`, `generateCoachingTips`, `trainLeadPredictor`, `askAssistant` |
 | Integrations | `fieldRoutesIntegration`, `setupFieldRoutesIntegration` |
+| Direct mail | `lobDirectMail` (address-book export), `directMailStudio`, `directMailCampaign`, `lobWebhook` |
 | Canvas | `canvasSaveDraft`, `canvasStartAnalysis`, `canvasGetAnalysisStatus`, `canvasCancelAnalysis`, `canvasGetAnalysis`, `canvasApplyClassificationOverride`, `canvasDeployCampaign`, `canvasCloseCampaign`, `canvasQuarantineInvalidCampaigns`, `canvasListCampaigns`, `canvasPublishAssignmentPackages`, `canvasGetAssignmentPackage`, `canvasGetAssignmentIndex`, `canvasGetMyAssignments`, `canvasLogHouseDecision`, `canvasSyncDecisions`, `canvasGetChanges`, `canvasGetViewportPins`, `canvasGetCampaignSummary`, `canvasGetCampaignMap`, `setupCanvasOperationalStore` |
 | Operations and diagnostics | `healthCheck`, `adminDiagnostics`, `checkDatabaseSize`, `checkSchema`, `cleanupDatabase`, `migrateHashLegacy`, `diagnoseRentcastCoverage`, `debugZipData`, `checkZipData`, `checkZipCodesTable`, `checkTexasZips`, `findCharlestonZips`, `findMlsSample`, `testListingFields`, `testRecentlySold`, `testRentcastDirect`, `testZipJoin` |
 | One-off repairs | Five functions written to investigate or repair specific accounts' data. They are not part of normal operation. |
@@ -707,7 +710,7 @@ These rules are deliberate. Tests pin most of them.
 </details>
 
 <details>
-<summary><b>Entities (36)</b></summary>
+<summary><b>Entities (43)</b></summary>
 
 | Area | Entities |
 |---|---|
@@ -716,6 +719,7 @@ These rules are deliberate. Tests pin most of them.
 | Field | `InteractionLog`, `Appointment`, `RepLocation`, `DrivingTrip`, `AutoDrivingBatch`, `DailyResult`, `TimeShift` |
 | Team | `User`, `TeamMember`, `InviteCode`, `ChatGroup`, `TeamMessage` |
 | Growth | `Referral`, `ReferralCommission`, `AffiliateProfile` |
+| Direct mail | `DirectMailExport`, `DirectMailBrandKit`, `DirectMailDesign`, `DirectMailCampaign`, `DirectMailPiece`, `DirectMailEvent` |
 | Canvas | `CanvasSession`, `CanvasAnalysisJob`, `CanvasAnalysisSnapshot`, `CanvasClassificationRevision`, `CanvasClassificationRevisionHead`, `CanvasDecisionCampaignState`, `CanvasDecisionZoneState`, `CanvasHouseEvent`, `CanvasHousePin` |
 
 </details>
@@ -750,6 +754,7 @@ These rules are deliberate. Tests pin most of them.
 | [docs/canvas-national-scale-validation.md](docs/canvas-national-scale-validation.md) | Canvas scale validation |
 | [docs/canvas-self-hosted-basemap.md](docs/canvas-self-hosted-basemap.md) · [docs/canvas-source-artifact-policy.md](docs/canvas-source-artifact-policy.md) · [docs/canvas-source-normalization-v1.md](docs/canvas-source-normalization-v1.md) · [docs/canvas-overture-property-etl.md](docs/canvas-overture-property-etl.md) | Basemap, source artifacts, normalization, Overture ETL |
 | [docs/FIELDROUTES_PHASE_1_RELEASE.md](docs/FIELDROUTES_PHASE_1_RELEASE.md) | FieldRoutes integration |
+| [docs/NEW_MOVER_MAIL.md](docs/NEW_MOVER_MAIL.md) | New Mover Mail: flow, guard rails, designer, Lob and Stripe setup, going live |
 | [docs/precision](docs/precision) · [docs/routing](docs/routing) | Precision and routing design notes |
 
 ---

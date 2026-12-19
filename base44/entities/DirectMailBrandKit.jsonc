@@ -1,0 +1,130 @@
+{
+  "name": "DirectMailBrandKit",
+  "type": "object",
+  "properties": {
+    "manager_id": {
+      "type": "string",
+      "description": "Workspace (manager user ID) this brand kit belongs to; one per workspace"
+    },
+    "business_name": {
+      "type": "string"
+    },
+    "services": {
+      "type": "string",
+      "description": "What the business does, given to the postcard designer as context"
+    },
+    "phone": {
+      "type": "string"
+    },
+    "website": {
+      "type": "string"
+    },
+    "primary": {
+      "type": "string",
+      "description": "Brand colour as #RRGGBB"
+    },
+    "accent": {
+      "type": "string",
+      "description": "Accent colour as #RRGGBB"
+    },
+    "font_heading": {
+      "type": "string"
+    },
+    "font_body": {
+      "type": "string"
+    },
+    "logo_asset_id": {
+      "type": "string",
+      "description": "ID of the asset in `assets` used as the logo"
+    },
+    "return_address": {
+      "type": "object",
+      "properties": {
+        "line1": {
+          "type": "string"
+        },
+        "line2": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "zip": {
+          "type": "string"
+        }
+      },
+      "description": "Return address printed in the address block"
+    },
+    "assets": {
+      "type": "array",
+      "description": "Uploaded logos and photos available to designs",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "logo",
+              "photo"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "manager_id"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.manager_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

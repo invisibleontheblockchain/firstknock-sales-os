@@ -1,0 +1,204 @@
+{
+  "name": "DirectMailDesign",
+  "type": "object",
+  "properties": {
+    "manager_id": {
+      "type": "string",
+      "description": "Workspace (manager user ID) that owns the design"
+    },
+    "name": {
+      "type": "string"
+    },
+    "size": {
+      "type": "string",
+      "enum": [
+        "4x6",
+        "6x9"
+      ],
+      "description": "Lob postcard size"
+    },
+    "design": {
+      "type": "object",
+      "description": "The design document (see base44/shared/postcardDesign.js). Never HTML."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Increments on every saved change"
+    },
+    "design_hash": {
+      "type": "string",
+      "description": "Hash of `design`; a proof and an approval bind to it"
+    },
+    "history": {
+      "type": "array",
+      "description": "Earlier versions for undo, newest last",
+      "items": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "design": {
+            "type": "object"
+          },
+          "at": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "edit",
+              "undo"
+            ]
+          }
+        }
+      }
+    },
+    "messages": {
+      "type": "array",
+      "description": "Designer conversation, newest last",
+      "items": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "proof": {
+      "type": "object",
+      "properties": {
+        "design_hash": {
+          "type": "string"
+        },
+        "postcard_id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "front_thumbnail": {
+          "type": "string"
+        },
+        "back_thumbnail": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "description": "Latest Lob test-mode proof"
+    },
+    "approved": {
+      "type": "object",
+      "properties": {
+        "design_hash": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "at": {
+          "type": "string"
+        },
+        "by_email": {
+          "type": "string"
+        }
+      },
+      "description": "Set when a manager approves the proof of this exact design"
+    },
+    "lob_templates": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "type": "object",
+          "properties": {
+            "design_hash": {
+              "type": "string"
+            },
+            "front": {
+              "type": "string"
+            },
+            "back": {
+              "type": "string"
+            }
+          }
+        },
+        "live": {
+          "type": "object",
+          "properties": {
+            "design_hash": {
+              "type": "string"
+            },
+            "front": {
+              "type": "string"
+            },
+            "back": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "description": "Lob template IDs per environment for an uploaded design hash"
+    },
+    "archived": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "manager_id",
+    "name",
+    "size",
+    "design"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.manager_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

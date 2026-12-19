@@ -405,6 +405,47 @@ async function recordPrecisionCreditPack(base44, userId, session) {
   });
   return credits;
 }
+
+// base44/shared/newMoverMail.js (directMailPaymentFromSession), kept in step
+// with the directMailCampaign function, which applies the same checks when the
+// customer returns from Checkout. This webhook covers the customer who pays and
+// closes the tab. Nothing is mailed here: the mailing only becomes ready to send.
+var DIRECT_MAIL_CHECKOUT_INTENT = "direct_mail_campaign";
+async function recordDirectMailCampaignPayment(base44, userId, session) {
+  const campaignId = String(session?.metadata?.direct_mail_campaign_id || "");
+  if (!campaignId) {
+    console.warn(`Direct mail session ${session?.id} names no mailing; ignoring`);
+    return false;
+  }
+  if (session?.payment_status !== "paid") {
+    console.warn(`Direct mail session ${session?.id} is not paid; mailing ${campaignId} stays unpaid`);
+    return false;
+  }
+  const campaign = await base44.asServiceRole.entities.DirectMailCampaign.get(campaignId).catch(() => null);
+  if (!campaign) {
+    console.warn(`Direct mail session ${session.id} names mailing ${campaignId}, which no longer exists`);
+    return false;
+  }
+  if (String(campaign.manager_id) !== String(userId) || String(campaign.stripe_checkout_session_id || "") !== String(session.id)) {
+    console.warn(`Direct mail session ${session.id} does not match mailing ${campaignId}; ignoring`);
+    return false;
+  }
+  if (campaign.status !== "awaiting_payment") return false;
+  const subtotal = Number(session.amount_subtotal ?? session.amount_total ?? 0);
+  const expected = Number(campaign.amount_cents || 0);
+  if (expected <= 0 || subtotal < expected) {
+    console.warn(`Direct mail session ${session.id} paid ${subtotal} for a mailing priced at ${expected}; ignoring`);
+    return false;
+  }
+  await base44.asServiceRole.entities.DirectMailCampaign.update(campaign.id, {
+    status: "ready",
+    payment_status: "paid",
+    stripe_payment_intent_id: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || "",
+    amount_paid_cents: Math.max(0, Math.floor(Number(session.amount_total || 0))),
+    paid_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  return true;
+}
 async function syncInviteCode(base44, userId, totalSeats) {
   try {
     const items2 = [];
@@ -488,6 +529,11 @@ Deno.serve(async (req) => {
               }
               const granted = await recordPrecisionCreditPack(base44, userId, session);
               console.log(`Credit pack session ${session.id} granted ${granted} Precision credits to user ${userId}`);
+              break;
+            }
+            if (session.metadata?.checkout_intent === DIRECT_MAIL_CHECKOUT_INTENT) {
+              const recorded = await recordDirectMailCampaignPayment(base44, userId, session);
+              console.log(`Direct mail session ${session.id} ${recorded ? "marked its mailing paid" : "changed nothing"} for user ${userId}`);
               break;
             }
             const subscriptionId = session.subscription ? typeof session.subscription === "string" ? session.subscription : session.subscription.id : null;
