@@ -3236,7 +3236,7 @@ export default function Home() {
                 <div className="fixed inset-0 z-[2000]">
                     <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowChecklist(false)} />
                     <div
-                        className="absolute top-0 right-0 bottom-0 w-full max-w-lg overflow-hidden shadow-2xl animate-in slide-in-from-right duration-300"
+                        className="absolute top-0 right-0 bottom-0 w-full max-w-[38rem] overflow-hidden shadow-2xl animate-in slide-in-from-right duration-300"
                         style={{ background: 'transparent' }}
                     >
                         <React.Suspense
