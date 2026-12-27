@@ -1,7 +1,7 @@
 import { createManagedRoute } from '@/lib/createManagedRoute';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { MapContainer } from 'react-leaflet'; import BaseMapTiles from '@/components/map/BaseMapTiles';
 // Leaflet icon defaults and the unmount/scroll-zoom patches live in one module.
 import L from '../components/map/leafletPatches'; import { liveZoomCanvas } from '../components/map/liveZoomCanvas';
@@ -139,7 +139,7 @@ export default function Home() {
         const hD = activeRouteSoldFilter !== 'all', hPr = activeRoutePriceFilter !== 'all';
         if (!hD && !hPr) return activeRoute;
         let fp = activeRoute.properties;
-        if (hD) { let c; if (activeRouteSoldFilter === '0.25') c = subDays(new Date(), 7); else if (activeRouteSoldFilter === '0.5') c = subDays(new Date(), 14); else c = subMonths(new Date(), Number(activeRouteSoldFilter)); fp = fp.filter(p => { if (!p.sold_date) return false; try { const d = new Date(p.sold_date); return !isNaN(d.getTime()) && isAfter(d, c); } catch { return false; } }); }
+        if (hD) { let c; if (activeRouteSoldFilter === '0.25') c = subDays(new Date(), 7); else if (activeRouteSoldFilter === '0.5') c = subDays(new Date(), 14); else c = subMonths(new Date(), Number(activeRouteSoldFilter)); fp = fp.filter(p => { const soldDate = p.sold_date || p.soldDate || p.lastSoldDate || p.last_sold_date || p.saleDate || p.sale_date; if (!soldDate) return false; try { const d = new Date(soldDate); return !isNaN(d.getTime()) && isAfter(d, c); } catch { return false; } }); }
         if (hPr) { const min = Number(activeRoutePriceFilter); fp = fp.filter(p => { const v = Number(p.price ?? p.sale_price); return Number.isFinite(v) && v > 0 && v >= min; }); }
         return { ...activeRoute, _originalId: activeRoute.id, properties: fp, houseCount: fp.length };
     }, [activeRoute, activeRouteSoldFilter, activeRoutePriceFilter]);
@@ -3239,7 +3239,14 @@ export default function Home() {
                         className="absolute top-0 right-0 bottom-0 w-full max-w-lg overflow-hidden shadow-2xl animate-in slide-in-from-right duration-300"
                         style={{ background: 'transparent' }}
                     >
-                        <React.Suspense fallback={null}>
+                        <React.Suspense
+                            fallback={
+                                <div className="flex h-full flex-col items-center justify-center gap-3 bg-black text-white/70">
+                                    <Loader2 className="h-5 w-5 animate-spin text-[#2EEB57]" />
+                                    <p className="text-xs font-semibold">Loading stops...</p>
+                                </div>
+                            }
+                        >
                             <RouteChecklist
                                 route={filteredActiveRoute}
                                 logs={checklistLogs}

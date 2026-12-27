@@ -134,6 +134,9 @@ function requireUsableRouteContext(routingContext) {
   throw new Error('The route optimizer could not initialize safely. The existing route was left unchanged.');
 }
 
+const INITIAL_VISIBLE_STOPS = 80;
+const VISIBLE_STOPS_STEP = 80;
+
 export default function RepHome() {
   const queryClient = useQueryClient();
   const [selectedProperty, setSelectedProperty] = useState(null);
@@ -161,6 +164,8 @@ export default function RepHome() {
   const gpsFixRef = React.useRef(null);
   const bulkWorkflowRetryRef = React.useRef(null);
   const appointmentRunFocusHandledRef = React.useRef(false);
+  const loadMoreSentinelRef = React.useRef(null);
+  const [visibleStopCount, setVisibleStopCount] = useState(INITIAL_VISIBLE_STOPS);
   const [soldDateFilter, setSoldDateFilter] = useState('all');
   const [decisionFilter, setDecisionFilter] = useState('all');
   const [selectedPropertyKeys, setSelectedPropertyKeys] = useState(() => new Set());
@@ -1223,6 +1228,29 @@ export default function RepHome() {
   );
   const walkingStopCount = walkingStopNumberByKey.size;
   const listedStops = useMemo(() => splitWalkingOrder(filteredProperties), [filteredProperties]);
+  const visibleWalkingStops = useMemo(
+    () => listedStops.walking.slice(0, visibleStopCount),
+    [listedStops.walking, visibleStopCount]
+  );
+  const hiddenWalkingCount = Math.max(0, listedStops.walking.length - visibleWalkingStops.length);
+
+  React.useEffect(() => {
+    setVisibleStopCount(INITIAL_VISIBLE_STOPS);
+  }, [activeRoute?.id, filterStatus, searchQuery, soldDateFilter, todoRouteTypes, uploadAgeFilter]);
+
+  React.useEffect(() => {
+    if (hiddenWalkingCount === 0) return undefined;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return undefined;
+    const root = routeStopListRef.current?.parentElement || null;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setVisibleStopCount((count) => Math.min(listedStops.walking.length, count + VISIBLE_STOPS_STEP));
+      }
+    }, { root, rootMargin: '400px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hiddenWalkingCount, listedStops.walking.length, visibleStopCount]);
   // The Done tab is where a rep looks for closed doors, so it shows them open.
   const keptOnFileOpen = showKeptOnFile || filterStatus === 'done';
 
@@ -1559,6 +1587,20 @@ export default function RepHome() {
       || routeProperty.id === property.id
     );
     if (currentIndex < 0) return;
+    let nextVisibleKey = null;
+    for (let index = currentIndex + 1; index < routeProperties.length; index += 1) {
+      if (!walkingStopNumberByKey.has(getPropertySelectionKey(routeProperties[index]))) continue;
+      nextVisibleKey = getPropertySelectionKey(routeProperties[index]);
+      break;
+    }
+    if (nextVisibleKey) {
+      const nextVisibleIdx = listedStops.walking.findIndex(
+        (stop) => getPropertySelectionKey(stop) === nextVisibleKey
+      );
+      if (nextVisibleIdx >= visibleStopCount) {
+        setVisibleStopCount((count) => Math.max(count, nextVisibleIdx + 40));
+      }
+    }
     window.setTimeout(() => {
       const renderedStops = [...document.querySelectorAll('[data-route-stop-hash]')];
       for (let index = currentIndex + 1; index < routeProperties.length; index += 1) {
@@ -1570,7 +1612,7 @@ export default function RepHome() {
         break;
       }
     }, 80);
-  }, [routeProperties, walkingStopNumberByKey]);
+  }, [routeProperties, walkingStopNumberByKey, listedStops.walking, visibleStopCount]);
 
   const handleTogglePropertySelection = React.useCallback((property) => {
     if (activeRouteArchived || bulkActionMutation.isPending) return;
@@ -2202,7 +2244,7 @@ export default function RepHome() {
                     </div> :
 
         <div ref={routeStopListRef} className="space-y-1.5">
-                        {listedStops.walking.map((prop) =>
+                        {visibleWalkingStops.map((prop) =>
           <PropertyCard
             key={getPropertySelectionKey(prop)}
             property={prop}
@@ -2211,6 +2253,16 @@ export default function RepHome() {
             onSelect={handleSelectProperty} />
 
           )}
+                        {hiddenWalkingCount > 0 &&
+          <div ref={loadMoreSentinelRef} className="py-2 text-center">
+                                <button
+              type="button"
+              onClick={() => setVisibleStopCount((count) => Math.min(listedStops.walking.length, count + VISIBLE_STOPS_STEP))}
+              className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[11px] font-bold text-white/75 transition hover:border-[#2EEB57]/35 hover:bg-white/[0.07] hover:text-white">
+                                    Show more stops ({visibleWalkingStops.length} of {listedStops.walking.length})
+                                </button>
+                            </div>
+          }
                         {listedStops.keptOnFile.length > 0 &&
           <div className="pt-2">
                                 <button
