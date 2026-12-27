@@ -55,8 +55,10 @@ test('RouteChecklist filter bar shows chevrons, keeps all desktop controls on on
         /<RouteScopeToggles \{\.\.\.scopeToggleProps\} className="hidden min-w-0 flex-nowrap sm:flex" \/>/
     );
     assert.doesNotMatch(source, /<div className="hidden items-center sm:flex">/);
-    // Drawer is widened so all 5 desktop controls fit on one line without truncation
-    assert.match(homeSource, /max-w-\[38rem\]/);
+    // START stays adjacent with uniform gap (no extra ml-auto gap)
+    assert.doesNotMatch(source, /sm:order-none sm:ml-auto/);
+    // Drawer is sized cleanly to fit all 5 desktop controls on one line without dead space
+    assert.match(homeSource, /max-w-\[34\.5rem\]/);
 });
 
 test('RepHome progressively windows walking stops for large routes', () => {
