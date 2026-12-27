@@ -952,6 +952,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                                     {formatRunRouteAge(ageLabel)}
                                                 </span>
                                             )}
+                                            {isNewBuild && <NewBuildBadge className="shrink-0 text-[9px]" />}
                                             {uploadedDays != null && (
                                                 <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${uploadedDays === 0 ? 'border-sky-400/30 bg-sky-400/10 text-sky-300' : 'border-white/10 bg-white/[0.04] text-white/55'}`}>
                                                     {uploadAgeLabel(uploadedDays)}
@@ -963,7 +964,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                                 {prop.city}, {prop.state} {prop.zip_code}
                                             </p>
                                         )}
-                                        {(ownerName || valueLabel || sqftLabel || yearBuilt || isNewBuild) && (
+                                        {(ownerName || valueLabel || sqftLabel || yearBuilt) && (
                                             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[9px] font-bold text-white/45">
                                                 {ownerName && (
                                                     <span className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full bg-white/5 px-1.5 py-0.5">
@@ -976,7 +977,6 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                                         <DollarSign className="h-2.5 w-2.5" />{valueLabel}
                                                     </span>
                                                 )}
-                                                {isNewBuild && <NewBuildBadge />}
                                                 {sqftLabel && (
                                                     <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-1.5 py-0.5">
                                                         <Ruler className="h-2.5 w-2.5" />{sqftLabel} sqft
