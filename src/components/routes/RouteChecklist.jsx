@@ -47,7 +47,7 @@ const BRAND = {
 // Native selects fall back to the OS light palette for the dropdown list, which
 // rendered white text on a white sheet. Colours are set explicitly on the
 // control and on every option so the choices stay readable on dark.
-const FILTER_SELECT_CLASS = 'min-h-9 w-full min-w-0 cursor-pointer appearance-none rounded-xl border border-white/15 pl-2.5 pr-7 text-[10px] font-bold outline-none focus:border-[#2EEB57]/50';
+const FILTER_SELECT_CLASS = 'min-h-9 w-full min-w-0 cursor-pointer appearance-none rounded-xl border border-white/15 pl-2.5 pr-6 text-[10px] font-bold outline-none focus:border-[#2EEB57]/50';
 const FILTER_SELECT_STYLE = { background: '#141414', color: '#E5E5E5', colorScheme: 'dark' };
 const FILTER_OPTION_STYLE = { background: '#141414', color: '#E5E5E5' };
 const ALL_DECISION_OPTIONS = [
@@ -680,9 +680,8 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                     </span>
                 </div>
 
-                {/* Stage tabs own their line. The checklist is a max-w-lg panel, so
-                    sharing a row with the selects and the scope toggles squeezed
-                    every control to the point of being unreadable. */}
+                {/* Stage tabs own their line so every tab stays readable above
+                    the single-row desktop filter bar. */}
                 <RouteFunnelTabs
                     activeTab={filter}
                     onChange={setFilter}
@@ -694,8 +693,9 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                     ]}
                 />
 
-                {/* Row 1: Recency + decision selects + Start Route; Row 2 (desktop): Scope toggles */}
-                <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-nowrap sm:items-center">
+                {/* All desktop filter controls share one nowrap row; RouteScopeToggles
+                    shrinks gracefully if Upload Date or NEXT BATCH appears. */}
+                <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-nowrap sm:items-center sm:gap-1.5">
                     {setActiveRouteSoldFilter && (
                         <div className="relative min-w-0 sm:shrink-0">
                             <select
@@ -714,7 +714,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                 <option value="9" style={FILTER_OPTION_STYLE}>9 Months</option>
                                 <option value="12" style={FILTER_OPTION_STYLE}>1 Year</option>
                             </select>
-                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
+                            <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
                         </div>
                     )}
                     {(filter === 'all' || filter === 'done') && (
@@ -748,9 +748,10 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                     </option>
                                 ))}
                             </select>
-                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
+                            <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
                         </div>
                     )}
+                    <RouteScopeToggles {...scopeToggleProps} className="hidden min-w-0 flex-nowrap sm:flex" />
                     {showUploadAge && (
                         <div className="relative min-w-0 sm:shrink-0">
                             <select
@@ -764,13 +765,13 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                                     <option key={option.id} value={option.id} style={FILTER_OPTION_STYLE}>{option.label}</option>
                                 ))}
                             </select>
-                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
+                            <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
                         </div>
                     )}
                     <button
                         onClick={handleRouteNavigation}
                         disabled={remainingProperties.length === 0 && !hasNextNavigationBatch}
-                        className="order-3 flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-3 text-[10px] font-black uppercase tracking-[0.08em] text-[#86efac] transition hover:border-[#2EEB57]/45 hover:bg-[#2EEB57]/15 active:scale-95 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-white/30 sm:order-none sm:ml-auto"
+                        className="order-3 flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-2.5 text-[10px] font-black uppercase tracking-[0.08em] text-[#86efac] transition hover:border-[#2EEB57]/45 hover:bg-[#2EEB57]/15 active:scale-95 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-white/30 sm:order-none sm:ml-auto"
                     >
                         <Navigation className="w-3 h-3" />
                         {hasNextNavigationBatch ? 'NEXT BATCH' : canResumeNavigationBatch ? 'RESUME' : 'START'}
@@ -783,9 +784,6 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                             <span className="opacity-60">{navigationProgress.remainingStops.length}</span>
                         )}
                     </button>
-                </div>
-                <div className="hidden items-center sm:flex">
-                    <RouteScopeToggles {...scopeToggleProps} className="flex w-full flex-wrap items-center" />
                 </div>
                 {filter === 'todo' && (
                     <div className="sm:hidden">

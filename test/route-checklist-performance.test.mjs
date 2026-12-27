@@ -36,23 +36,27 @@ test('RouteChecklist resets todoRouteTypes when changing funnel tabs', () => {
     );
 });
 
-test('RouteChecklist filter bar shows chevrons, keeps Row 1 single-line on desktop, hides redundant sold select, and moves scope toggles to Row 2', () => {
+test('RouteChecklist filter bar shows chevrons, keeps all desktop controls on one row, and hides redundant sold select', () => {
     const source = read('src/components/routes/RouteChecklist.jsx');
+    const homeSource = read('src/pages/Home.jsx');
 
-    // Row 1 uses sm:flex-nowrap so START stays on the right instead of wrapping to an orphan row
-    assert.match(source, /sm:flex sm:flex-nowrap sm:items-center/);
+    // All desktop controls share one nowrap row with START pinned right
+    assert.match(source, /sm:flex sm:flex-nowrap sm:items-center sm:gap-1\.5/);
     // All Time, desktop All Decisions, and Upload Age selects render inside relative wrappers with ChevronDown
-    const selectChevronWrappers = source.match(/<ChevronDown className="pointer-events-none absolute right-2 top-1\/2/g) || [];
+    const selectChevronWrappers = source.match(/<ChevronDown className="pointer-events-none absolute right-1\.5 top-1\/2/g) || [];
     assert.equal(selectChevronWrappers.length, 3);
     assert.match(source, /aria-label="Filter by sale recency"/);
     assert.match(source, /aria-label="Filter by decision"/);
     // Desktop decision select hides on the sold tab
     assert.match(source, /\{filter !== 'sold' && \(\s*<div className="relative hidden min-w-0 sm:block sm:shrink-0">/);
-    // Desktop RouteScopeToggles live on a dedicated Row 2
+    // Desktop RouteScopeToggles sit on the same single nowrap row (no second desktop row wrapper)
     assert.match(
         source,
-        /<div className="hidden items-center sm:flex">\s*<RouteScopeToggles \{\.\.\.scopeToggleProps\} className="flex w-full flex-wrap items-center" \/>\s*<\/div>/
+        /<RouteScopeToggles \{\.\.\.scopeToggleProps\} className="hidden min-w-0 flex-nowrap sm:flex" \/>/
     );
+    assert.doesNotMatch(source, /<div className="hidden items-center sm:flex">/);
+    // Drawer is widened so all 5 desktop controls fit on one line without truncation
+    assert.match(homeSource, /max-w-\[38rem\]/);
 });
 
 test('RepHome progressively windows walking stops for large routes', () => {
