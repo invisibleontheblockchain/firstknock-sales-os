@@ -84,3 +84,16 @@ test('Home filteredActiveRoute checks alternate sold-date fields and renders a c
     assert.match(source, /Loading stops\.\.\./);
     assert.match(source, /import \{ Loader2, X \} from 'lucide-react';/);
 });
+
+test('NewBuildBadge sits on the title or badge row instead of wrapping the metadata pill row', () => {
+    const checklist = read('src/components/routes/RouteChecklist.jsx');
+    const card = read('src/components/rep/PropertyCard.jsx');
+
+    assert.match(checklist, /\{formatRunRouteAge\(ageLabel\)\}\s*<\/span>\s*\)\}\s*\{isNewBuild && <NewBuildBadge className="shrink-0 text-\[9px\]" \/>\}/);
+    assert.match(checklist, /\{\(ownerName \|\| valueLabel \|\| sqftLabel \|\| yearBuilt\) && \(/);
+    assert.doesNotMatch(checklist, /ownerName \|\| valueLabel \|\| sqftLabel \|\| yearBuilt \|\| isNewBuild/);
+
+    assert.match(card, /\{formatRunRouteAge\(age\)\}\s*<\/span>\s*\}\s*\{isNewBuild && <NewBuildBadge className="shrink-0 text-\[9px\] tracking-wide" \/>\}/);
+    assert.match(card, /\{\(ownerName \|\| valueLabel \|\| sqftLabel \|\| yearBuilt\) &&/);
+    assert.doesNotMatch(card, /ownerName \|\| valueLabel \|\| sqftLabel \|\| yearBuilt \|\| isNewBuild/);
+});

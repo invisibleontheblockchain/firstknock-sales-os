@@ -114,7 +114,7 @@ function PropertyCard({
                                 {property.city}, {property.state} {property.zip_code}
                             </p>
               }
-                            {(ownerName || valueLabel || sqftLabel || yearBuilt || isNewBuild) &&
+                            {(ownerName || valueLabel || sqftLabel || yearBuilt) &&
               <div className="mt-1 flex flex-wrap items-center gap-1 text-[8.5px] font-bold leading-tight text-white/45">
                                     {ownerName &&
                 <span className="inline-flex max-w-full items-start gap-1 rounded-full bg-white/5 px-1.5 py-0.5">
@@ -127,7 +127,6 @@ function PropertyCard({
                                             <DollarSign className="h-2.5 w-2.5" />{valueLabel}
                                         </span>
                 }
-                                    {isNewBuild && <NewBuildBadge />}
                                     {sqftLabel &&
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-1.5 py-0.5">
                                             <Ruler className="h-2.5 w-2.5" />{sqftLabel} sqft
@@ -157,6 +156,7 @@ function PropertyCard({
                                 {formatRunRouteAge(age)}
                             </span>
             }
+                        {isNewBuild && <NewBuildBadge className="shrink-0 text-[9px] tracking-wide" />}
                         {property.uploaded_age_days != null &&
             <span className={`text-[9px] font-black shrink-0 rounded-full border px-1.5 py-0.5 tracking-wide ${property.uploaded_age_days === 0 ? 'text-sky-300 bg-sky-400/10 border-sky-400/30' : 'text-white/55 bg-white/[0.04] border-white/10'}`}>
                                 {uploadAgeLabel(property.uploaded_age_days)}
