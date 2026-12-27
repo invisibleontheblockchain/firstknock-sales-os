@@ -253,3 +253,68 @@ test('route codes stay intuitive beyond twenty-six routes', () => {
   assert.equal(splitRouteCode(0, 27), '01');
   assert.equal(splitRouteCode(26, 27), '27');
 });
+
+test('splitting 1,200 multi-county homes (>500 unique streets) yields geographically compact sub-routes', () => {
+  const towns = [
+    { lat: 34.85, lng: -82.40, weight: 0.40, spreadLat: 0.08, spreadLng: 0.08 },
+    { lat: 34.94, lng: -82.22, weight: 0.16, spreadLat: 0.05, spreadLng: 0.05 },
+    { lat: 34.74, lng: -82.25, weight: 0.16, spreadLat: 0.05, spreadLng: 0.05 },
+    { lat: 34.83, lng: -82.60, weight: 0.11, spreadLat: 0.04, spreadLng: 0.04 },
+    { lat: 34.68, lng: -82.84, weight: 0.09, spreadLat: 0.04, spreadLng: 0.04 },
+    { lat: 34.76, lng: -83.06, weight: 0.08, spreadLat: 0.04, spreadLng: 0.04 },
+  ];
+  let seed = 0x77b3cafe;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const streetCount = 800;
+  const streets = Array.from({ length: streetCount }, (_, idx) => {
+    const pick = rand();
+    let sum = 0;
+    let town = towns[towns.length - 1];
+    for (const candidate of towns) {
+      sum += candidate.weight;
+      if (pick <= sum) { town = candidate; break; }
+    }
+    return {
+      name: `Split Corridor ${idx} St`,
+      lat: town.lat + (rand() - 0.5) * 2 * town.spreadLat,
+      lng: town.lng + (rand() - 0.5) * 2 * town.spreadLng,
+    };
+  });
+  const homes = Array.from({ length: 1200 }, (_, i) => {
+    const st = streets[i < streetCount ? i : i % streetCount];
+    return property(i, {
+      street_name: st.name,
+      subdivision_name: '',
+      house_number: 100 + Math.floor(i / streetCount) * 2,
+      city: 'Upstate',
+      state: 'SC',
+      zip_code: '29601',
+      lat: Number((st.lat + (i % 2) * 0.0001).toFixed(6)),
+      lng: Number((st.lng + (i % 3) * 0.0001).toFixed(6)),
+    });
+  });
+
+  const plan = buildOptimizedSplitPlan({
+    route: savedRoute(homes, { name: 'Upstate Precision Route 1' }),
+    sizingMode: 'route_count',
+    value: 4,
+  });
+
+  assert.deepEqual(plan.routes.map((route) => route.houseCount), [300, 300, 300, 300]);
+  assert.deepEqual(flattenedHashes(plan).sort(), homes.map((home) => home.address_hash).sort());
+  assert.equal(new Set(flattenedHashes(plan)).size, homes.length);
+
+  const lngSpan = (points) => {
+    const lngs = points.map((p) => p.lng);
+    return Math.max(...lngs) - Math.min(...lngs);
+  };
+  const fullLngSpan = lngSpan(homes);
+  const avgChildLngSpan = plan.routes.reduce((sum, route) => sum + lngSpan(route.stops), 0) / plan.routes.length;
+  assert.ok(
+    avgChildLngSpan < fullLngSpan * 0.55,
+    `expected compact sub-routes instead of full-width stripes (avg ${avgChildLngSpan.toFixed(3)}° vs full ${fullLngSpan.toFixed(3)}°)`,
+  );
+});

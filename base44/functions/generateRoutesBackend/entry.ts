@@ -2,6 +2,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
 import { secrets } from 'base44:runtime';
 import { completeServerRoadAwareRoutes } from '../../shared/roadAwareBetaServer.js';
 import { enqueueRouteOptimizationJob } from '../../shared/routeOptimizationJobs.js';
+import { optimizeRouteWithBounds } from '../../shared/routeBounds.js';
 
 function distanceMiles(a, b) {
     if (!isValidPoint(a) || !isValidPoint(b)) return 9999;
@@ -324,27 +325,15 @@ function compareBlockPosition(left, right) {
 function optimizeBlockOrder(blocks, startLocation = null, endLocation = null) {
     if (blocks.length <= 1) return [...blocks];
     if (blocks.length > 500) {
-        const cellSize = 0.01;
-        const spatiallySorted = [...blocks].sort((left, right) => {
-            const leftValid = isValidPoint(left);
-            const rightValid = isValidPoint(right);
-            if (leftValid !== rightValid) return leftValid ? -1 : 1;
-            if (!leftValid) return compareText(left.key, right.key);
-            const leftRow = Math.floor(Number(left.lat) / cellSize);
-            const rightRow = Math.floor(Number(right.lat) / cellSize);
-            if (leftRow !== rightRow) return leftRow - rightRow;
-            if (Number(left.lng) !== Number(right.lng)) {
-                return leftRow % 2 === 0
-                    ? Number(left.lng) - Number(right.lng)
-                    : Number(right.lng) - Number(left.lng);
-            }
-            return compareText(left.key, right.key);
-        });
-        const reversed = [...spatiallySorted].reverse();
-        return blockPathCost(reversed, startLocation, endLocation) + 0.000001
-            < blockPathCost(spatiallySorted, startLocation, endLocation)
-            ? reversed
-            : spatiallySorted;
+        const validBlocks = blocks.filter(isValidPoint).sort(compareBlockPosition);
+        const invalidBlocks = blocks.filter((block) => !isValidPoint(block)).sort(compareBlockPosition);
+        const orderedValid = validBlocks.length > 1
+            ? optimizeRouteWithBounds(validBlocks, {
+                startLocation: isValidPoint(startLocation) ? startLocation : null,
+                endLocation: isValidPoint(endLocation) ? endLocation : null
+            })
+            : validBlocks;
+        return [...orderedValid, ...invalidBlocks];
     }
     const remaining = [...blocks].sort(compareBlockPosition);
     const ordered = [];

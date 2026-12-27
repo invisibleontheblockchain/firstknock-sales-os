@@ -1,7 +1,8 @@
 // The one place a backend function learns which road engine it may use.
 //
 // FirstKnock's engine is a private OSRM gateway (OSRM_BASE_URL) that requires a
-// bearer key (OSRM_GATEWAY_KEY). There is deliberately no public-demo fallback:
+// bearer key (OSRM_GATEWAY_KEY, with OSRM_GATEWAY_TOKEN accepted as a fallback
+// alias when OSRM_GATEWAY_KEY is unset). There is deliberately no public-demo fallback:
 // with the secret unset, `baseUrl` is empty and every caller takes its
 // continuity fallback, so a missing engine can never block route creation.
 
@@ -54,7 +55,7 @@ export function readOsrmProvider(readSecret) {
         try { baseUrl = vehicleProviderConfig({ baseUrl: raw, production: true }).baseUrl; }
         catch { baseUrl = ''; }
     }
-    const gatewayKey = read('OSRM_GATEWAY_KEY');
+    const gatewayKey = read('OSRM_GATEWAY_KEY') || read('OSRM_GATEWAY_TOKEN');
     const maxConcurrent = read('OSRM_MAX_CONCURRENCY');
     const spacingMs = read('OSRM_DISPATCH_SPACING_MS');
     configureOsrmDispatcher({
