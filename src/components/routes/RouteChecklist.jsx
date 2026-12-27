@@ -47,7 +47,7 @@ const BRAND = {
 // Native selects fall back to the OS light palette for the dropdown list, which
 // rendered white text on a white sheet. Colours are set explicitly on the
 // control and on every option so the choices stay readable on dark.
-const FILTER_SELECT_CLASS = 'min-h-9 min-w-0 cursor-pointer appearance-none rounded-xl border border-white/15 px-2 text-[10px] font-bold outline-none focus:border-[#2EEB57]/50';
+const FILTER_SELECT_CLASS = 'min-h-9 w-full min-w-0 cursor-pointer appearance-none rounded-xl border border-white/15 pl-2.5 pr-7 text-[10px] font-bold outline-none focus:border-[#2EEB57]/50';
 const FILTER_SELECT_STYLE = { background: '#141414', color: '#E5E5E5', colorScheme: 'dark' };
 const FILTER_OPTION_STYLE = { background: '#141414', color: '#E5E5E5' };
 const ALL_DECISION_OPTIONS = [
@@ -67,7 +67,11 @@ const formatNumber = (value) => {
     return Number.isFinite(n) && n > 0 ? n.toLocaleString() : null;
 };
 
-// Marks where the kept-on-file group starts in the rendered stop list.
+const INITIAL_VISIBLE_STOPS = 80;
+const VISIBLE_STOPS_STEP = 80;
+
+// Marks where the load-more sentinel and kept-on-file group sit in the rendered stop list.
+const LOAD_MORE_WALKING_SENTINEL = Object.freeze({ loadMoreWalkingSentinel: true });
 const KEPT_ON_FILE_HEADER = Object.freeze({ keptOnFileHeader: true });
 
 export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutcome, onNoteSaved, onClose, navigationApp = 'apple', activeRouteSoldFilter, setActiveRouteSoldFilter }) {
@@ -95,6 +99,10 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
     const noteTimersRef = React.useRef({});
     const stopRefs = React.useRef({});
     const scrollAreaRef = React.useRef(null);
+    const loadMoreSentinelRef = React.useRef(null);
+    const routeRef = React.useRef(route);
+    routeRef.current = route;
+    const [visibleStopCount, setVisibleStopCount] = useState(INITIAL_VISIBLE_STOPS);
     const [saleAmount, setSaleAmount] = useState('');
     const [saleAmountError, setSaleAmountError] = useState('');
     const [navigationSession, setNavigationSession] = useState(null);
@@ -118,8 +126,9 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
 
         const applySavedRouteOrder = (savedRoute) => {
             if (cancelled || !Array.isArray(savedRoute?.property_hashes)) return;
+            const currentRoute = routeRef.current || route;
             const propsByHash = new Map();
-            (route.properties || []).forEach(property => {
+            (currentRoute?.properties || []).forEach(property => {
                 [property.address_hash, property.legacy_hash, property.id].filter(Boolean)
                     .forEach(hash => propsByHash.set(hash, property));
             });
@@ -128,14 +137,24 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                 .filter(Boolean);
 
             if (orderedProperties.length === 0 && savedRoute.property_hashes.length > 0) return;
-            setLatestRoute(prev => ({
-                ...(prev || route),
-                ...savedRoute,
-                properties: orderedProperties,
-                houseCount: orderedProperties.length,
-                totalDistance: savedRoute.metrics?.distance ?? 0,
-                competitivenessScore: savedRoute.metrics?.score ?? prev?.competitivenessScore ?? route.competitivenessScore
-            }));
+            setLatestRoute(prev => {
+                const base = prev || currentRoute;
+                const prevProps = base?.properties || [];
+                const sameOrder = prevProps.length === orderedProperties.length
+                    && orderedProperties.every((prop, idx) => (prop.address_hash || prop.id) === (prevProps[idx]?.address_hash || prevProps[idx]?.id));
+                const sameMeta = (savedRoute.updated_date ?? null) === (base?.updated_date ?? null)
+                    && (savedRoute.status ?? null) === (base?.status ?? null)
+                    && (savedRoute.metrics?.distance ?? 0) === (base?.totalDistance ?? 0);
+                if (sameOrder && sameMeta) return prev;
+                return {
+                    ...base,
+                    ...savedRoute,
+                    properties: orderedProperties,
+                    houseCount: orderedProperties.length,
+                    totalDistance: savedRoute.metrics?.distance ?? 0,
+                    competitivenessScore: savedRoute.metrics?.score ?? prev?.competitivenessScore ?? currentRoute?.competitivenessScore
+                };
+            });
         };
 
         base44.entities.SavedRoute.filter({ id: route.id }, '-updated_date', 1).then(res => {
@@ -147,7 +166,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
             if (event?.id === route.id && event.data) applySavedRouteOrder(event.data);
         });
         return () => { cancelled = true; unsubscribe(); };
-    }, [route]);
+    }, [route?.id]);
 
     const displayRoute = latestRoute || route;
     // Counts come from the whole route so a toggle's badge never moves as the
@@ -243,6 +262,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
     // otherwise the list would look empty for no visible reason.
     useEffect(() => {
         setDecisionFilter('all');
+        setTodoRouteTypes([...DEFAULT_TODO_ROUTE_FILTERS]);
     }, [filter]);
 
     const filteredProperties = useMemo(() => {
@@ -270,9 +290,40 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
     );
     // The Done tab is where closed doors are looked up, so it shows them open.
     const keptOnFileOpen = showKeptOnFile || filter === 'done';
-    const stopsForList = listedStops.keptOnFile.length > 0
-        ? [...listedStops.walking, KEPT_ON_FILE_HEADER, ...(keptOnFileOpen ? listedStops.keptOnFile : [])]
-        : listedStops.walking;
+    const visibleWalkingStops = useMemo(
+        () => listedStops.walking.slice(0, visibleStopCount),
+        [listedStops.walking, visibleStopCount]
+    );
+    const hiddenWalkingCount = Math.max(0, listedStops.walking.length - visibleWalkingStops.length);
+    const stopsForList = useMemo(() => {
+        const items = hiddenWalkingCount > 0
+            ? [...visibleWalkingStops, LOAD_MORE_WALKING_SENTINEL]
+            : [...visibleWalkingStops];
+        if (listedStops.keptOnFile.length > 0) {
+            items.push(KEPT_ON_FILE_HEADER, ...(keptOnFileOpen ? listedStops.keptOnFile : []));
+        }
+        return items;
+    }, [visibleWalkingStops, hiddenWalkingCount, listedStops.keptOnFile, keptOnFileOpen]);
+
+    useEffect(() => {
+        setVisibleStopCount(INITIAL_VISIBLE_STOPS);
+        const viewport = scrollAreaRef.current?.querySelector('[data-radix-scroll-area-viewport]');
+        if (viewport) viewport.scrollTo({ top: 0 });
+    }, [displayRoute?.id, filter, decisionFilter, todoRouteTypes, hideBusinessOwned, newBuildsOnly, activeRouteSoldFilter, uploadAgeFilter]);
+
+    useEffect(() => {
+        if (hiddenWalkingCount === 0) return undefined;
+        const sentinel = loadMoreSentinelRef.current;
+        if (!sentinel || typeof IntersectionObserver === 'undefined') return undefined;
+        const root = scrollAreaRef.current?.querySelector('[data-radix-scroll-area-viewport]') || null;
+        const observer = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+                setVisibleStopCount((count) => Math.min(listedStops.walking.length, count + VISIBLE_STOPS_STEP));
+            }
+        }, { root, rootMargin: '400px 0px' });
+        observer.observe(sentinel);
+        return () => observer.disconnect();
+    }, [hiddenWalkingCount, listedStops.walking.length, visibleStopCount]);
 
     const todoRouteTypeCounts = useMemo(
         () => countTodoRouteFilters(
@@ -435,6 +486,21 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
         const propertyKey = property.address_hash || property.id;
         const currentIndex = displayRoute.properties.findIndex((stop) => (stop.address_hash || stop.id) === propertyKey);
         if (currentIndex < 0) return;
+        let nextVisibleKey = null;
+        for (let index = currentIndex + 1; index < displayRoute.properties.length; index += 1) {
+            const nextProperty = displayRoute.properties[index];
+            if (!routePositionByHash.has(nextProperty.address_hash || nextProperty.id)) continue;
+            nextVisibleKey = nextProperty.address_hash || nextProperty.id;
+            break;
+        }
+        if (nextVisibleKey) {
+            const nextVisibleIdx = listedStops.walking.findIndex(
+                (stop) => (stop.address_hash || stop.id) === nextVisibleKey
+            );
+            if (nextVisibleIdx >= visibleStopCount) {
+                setVisibleStopCount((count) => Math.max(count, nextVisibleIdx + 40));
+            }
+        }
         window.setTimeout(() => {
             window.requestAnimationFrame(() => {
                 for (let index = currentIndex + 1; index < displayRoute.properties.length; index += 1) {
@@ -628,24 +694,28 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                     ]}
                 />
 
-                {/* Scope toggles + decision filters + Start Route */}
-                <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
+                {/* Row 1: Recency + decision selects + Start Route; Row 2 (desktop): Scope toggles */}
+                <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-nowrap sm:items-center">
                     {setActiveRouteSoldFilter && (
-                        <select
-                            value={activeRouteSoldFilter}
-                            onChange={(e) => setActiveRouteSoldFilter(e.target.value)}
-                            className={FILTER_SELECT_CLASS}
-                            style={FILTER_SELECT_STYLE}
-                        >
-                            <option value="all" style={FILTER_OPTION_STYLE}>All Time</option>
-                            <option value="0.25" style={FILTER_OPTION_STYLE}>1 Week</option>
-                            <option value="0.5" style={FILTER_OPTION_STYLE}>2 Weeks</option>
-                            <option value="1" style={FILTER_OPTION_STYLE}>1 Month</option>
-                            <option value="3" style={FILTER_OPTION_STYLE}>3 Months</option>
-                            <option value="6" style={FILTER_OPTION_STYLE}>6 Months</option>
-                            <option value="9" style={FILTER_OPTION_STYLE}>9 Months</option>
-                            <option value="12" style={FILTER_OPTION_STYLE}>1 Year</option>
-                        </select>
+                        <div className="relative min-w-0 sm:shrink-0">
+                            <select
+                                value={activeRouteSoldFilter}
+                                onChange={(e) => setActiveRouteSoldFilter(e.target.value)}
+                                aria-label="Filter by sale recency"
+                                className={FILTER_SELECT_CLASS}
+                                style={FILTER_SELECT_STYLE}
+                            >
+                                <option value="all" style={FILTER_OPTION_STYLE}>All Time</option>
+                                <option value="0.25" style={FILTER_OPTION_STYLE}>1 Week</option>
+                                <option value="0.5" style={FILTER_OPTION_STYLE}>2 Weeks</option>
+                                <option value="1" style={FILTER_OPTION_STYLE}>1 Month</option>
+                                <option value="3" style={FILTER_OPTION_STYLE}>3 Months</option>
+                                <option value="6" style={FILTER_OPTION_STYLE}>6 Months</option>
+                                <option value="9" style={FILTER_OPTION_STYLE}>9 Months</option>
+                                <option value="12" style={FILTER_OPTION_STYLE}>1 Year</option>
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
+                        </div>
                     )}
                     {(filter === 'all' || filter === 'done') && (
                         <MobileDoneDecisionMenu
@@ -662,38 +732,46 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                             className="order-4 col-span-2 flex rounded-xl border border-white/10 bg-white/[0.035] px-2 py-2 sm:hidden"
                         />
                     )}
-                    <select
-                        value={displayedDecisionFilter}
-                        onChange={(e) => handleDecisionFilterChange(e.target.value)}
-                        className={`${FILTER_SELECT_CLASS} hidden sm:block`}
-                        style={FILTER_SELECT_STYLE}
-                    >
-                        <option value="all" style={FILTER_OPTION_STYLE}>All Decisions</option>
-                        {decisionOptions.map(option => (
-                            <option key={option.value} value={option.value} style={FILTER_OPTION_STYLE}>
-                                {option.label}
-                            </option>
-                        ))}
-                    </select>
-                    <RouteScopeToggles {...scopeToggleProps} className="hidden max-w-full flex-wrap sm:flex" />
+                    {filter !== 'sold' && (
+                        <div className="relative hidden min-w-0 sm:block sm:shrink-0">
+                            <select
+                                value={displayedDecisionFilter}
+                                onChange={(e) => handleDecisionFilterChange(e.target.value)}
+                                aria-label="Filter by decision"
+                                className={FILTER_SELECT_CLASS}
+                                style={FILTER_SELECT_STYLE}
+                            >
+                                <option value="all" style={FILTER_OPTION_STYLE}>All Decisions</option>
+                                {decisionOptions.map(option => (
+                                    <option key={option.value} value={option.value} style={FILTER_OPTION_STYLE}>
+                                        {option.label}
+                                    </option>
+                                ))}
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
+                        </div>
+                    )}
                     {showUploadAge && (
-                        <select
-                            value={uploadAgeFilter}
-                            onChange={(e) => setUploadAgeFilter(e.target.value)}
-                            aria-label="Filter by upload date"
-                            className={FILTER_SELECT_CLASS}
-                            style={FILTER_SELECT_STYLE}
-                        >
-                            {UPLOAD_AGE_FILTERS.map(option => (
-                                <option key={option.id} value={option.id} style={FILTER_OPTION_STYLE}>{option.label}</option>
-                            ))}
-                        </select>
+                        <div className="relative min-w-0 sm:shrink-0">
+                            <select
+                                value={uploadAgeFilter}
+                                onChange={(e) => setUploadAgeFilter(e.target.value)}
+                                aria-label="Filter by upload date"
+                                className={FILTER_SELECT_CLASS}
+                                style={FILTER_SELECT_STYLE}
+                            >
+                                {UPLOAD_AGE_FILTERS.map(option => (
+                                    <option key={option.id} value={option.id} style={FILTER_OPTION_STYLE}>{option.label}</option>
+                                ))}
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/50" />
+                        </div>
                     )}
                     <button
                         onClick={handleRouteNavigation}
                         disabled={remainingProperties.length === 0 && !hasNextNavigationBatch}
-                        className="order-3 flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-3 text-[10px] font-black uppercase tracking-[0.08em] text-[#86efac] transition hover:border-[#2EEB57]/45 hover:bg-[#2EEB57]/15 active:scale-95 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-white/30 sm:order-none sm:ml-auto"
-                        >
+                        className="order-3 flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-3 text-[10px] font-black uppercase tracking-[0.08em] text-[#86efac] transition hover:border-[#2EEB57]/45 hover:bg-[#2EEB57]/15 active:scale-95 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-white/30 sm:order-none sm:ml-auto"
+                    >
                         <Navigation className="w-3 h-3" />
                         {hasNextNavigationBatch ? 'NEXT BATCH' : canResumeNavigationBatch ? 'RESUME' : 'START'}
                         {hasNextNavigationBatch && (
@@ -705,6 +783,9 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                             <span className="opacity-60">{navigationProgress.remainingStops.length}</span>
                         )}
                     </button>
+                </div>
+                <div className="hidden items-center sm:flex">
+                    <RouteScopeToggles {...scopeToggleProps} className="flex w-full flex-wrap items-center" />
                 </div>
                 {filter === 'todo' && (
                     <div className="sm:hidden">
@@ -742,6 +823,19 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                         </p>
                     )}
                     {stopsForList.map((prop) => {
+                        if (prop === LOAD_MORE_WALKING_SENTINEL) {
+                            return (
+                                <div key="load-more-walking-stops" ref={loadMoreSentinelRef} className="py-2 text-center">
+                                    <button
+                                        type="button"
+                                        onClick={() => setVisibleStopCount((count) => Math.min(listedStops.walking.length, count + VISIBLE_STOPS_STEP))}
+                                        className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[11px] font-bold text-white/75 transition hover:border-[#2EEB57]/35 hover:bg-white/[0.07] hover:text-white"
+                                    >
+                                        Show more stops ({visibleWalkingStops.length} of {listedStops.walking.length})
+                                    </button>
+                                </div>
+                            );
+                        }
                         if (prop === KEPT_ON_FILE_HEADER) {
                             return (
                                 <button

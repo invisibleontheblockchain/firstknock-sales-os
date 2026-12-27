@@ -76,7 +76,8 @@ test('Run Route lists kept-on-file doors in their own section without a stop num
 
   assert.match(repHome, /walkingStopNumbers\(routeProperties, getPropertySelectionKey\)/);
   assert.match(repHome, /splitWalkingOrder\(filteredProperties\)/);
-  assert.match(repHome, /listedStops\.walking\.map\(/);
+  assert.match(repHome, /listedStops\.walking\.slice\(0, visibleStopCount\)/);
+  assert.match(repHome, /visibleWalkingStops\.map\(/);
   assert.match(repHome, /listedStops\.keptOnFile\.map\(/);
   assert.match(repHome, /Not Qualified — kept on file \(\{listedStops\.keptOnFile\.length\}\)/);
   assert.match(repHome, /index=\{null\}/);
