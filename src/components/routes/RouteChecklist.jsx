@@ -47,7 +47,7 @@ const BRAND = {
 // Native selects fall back to the OS light palette for the dropdown list, which
 // rendered white text on a white sheet. Colours are set explicitly on the
 // control and on every option so the choices stay readable on dark.
-const FILTER_SELECT_CLASS = 'min-h-9 w-full min-w-0 cursor-pointer appearance-none rounded-xl border border-white/15 pl-2.5 pr-6 text-[10px] font-bold outline-none focus:border-[#2EEB57]/50';
+const FILTER_SELECT_CLASS = 'min-h-9 w-full min-w-0 cursor-pointer appearance-none rounded-xl border border-white/15 pl-2 pr-6 text-[10px] font-bold outline-none focus:border-[#2EEB57]/50';
 const FILTER_SELECT_STYLE = { background: '#141414', color: '#E5E5E5', colorScheme: 'dark' };
 const FILTER_OPTION_STYLE = { background: '#141414', color: '#E5E5E5' };
 const ALL_DECISION_OPTIONS = [
@@ -771,7 +771,7 @@ export default function RouteChecklist({ route, logs, onLogResult, onDeleteOutco
                     <button
                         onClick={handleRouteNavigation}
                         disabled={remainingProperties.length === 0 && !hasNextNavigationBatch}
-                        className="order-3 flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-2.5 text-[10px] font-black uppercase tracking-[0.08em] text-[#86efac] transition hover:border-[#2EEB57]/45 hover:bg-[#2EEB57]/15 active:scale-95 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-white/30 sm:order-none sm:ml-auto"
+                        className="order-3 flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#2EEB57]/25 bg-[#2EEB57]/10 px-2.5 text-[10px] font-black uppercase tracking-[0.08em] text-[#86efac] transition hover:border-[#2EEB57]/45 hover:bg-[#2EEB57]/15 active:scale-95 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-white/30 sm:order-none"
                     >
                         <Navigation className="w-3 h-3" />
                         {hasNextNavigationBatch ? 'NEXT BATCH' : canResumeNavigationBatch ? 'RESUME' : 'START'}
