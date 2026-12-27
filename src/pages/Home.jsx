@@ -664,7 +664,7 @@ export default function Home() {
         error: territoryLoadError,
         retry: retryTerritory,
         onMapMoveEnd
-    } = useViewportMapProperties(user);
+    } = useViewportMapProperties(user, { pauseViewportFetches: mode === 'analyze' && !showAllProperties });
 
 
 
@@ -1125,6 +1125,8 @@ export default function Home() {
         () => scopeInteractionLogsToAccount(logsRaw, user, teamMembers),
         [logsRaw, user, teamMembers]
     );
+    const logsRef = useRef(logs);
+    logsRef.current = logs;
     const territoryActionsReady = territoryOverviewReady && logsReady;
 
     // The checklist reads its outcomes exactly the way the knock tab does: a
@@ -1136,10 +1138,16 @@ export default function Home() {
         queryFn: async () => {
             const hashes = activeRoute?.property_hashes || [];
             if (!hashes.length && !activeRoute?.id) return withPendingOutcomes([]);
+            const ROUTE_HASH_FILTER_LIMIT = 250;
+            const useRemoteHashFilter = hashes.length > 0 && hashes.length <= ROUTE_HASH_FILTER_LIMIT;
             const [hashLogsRes, routeLogsRes] = await withReadDeadline(() => Promise.all([
-                hashes.length
+                useRemoteHashFilter
                     ? base44.entities.InteractionLog.filter({ address_hash: hashes }, '-created_date', 1000)
-                    : [],
+                    : (() => {
+                        if (!hashes.length) return [];
+                        const hashSet = new Set(hashes);
+                        return (logsRef.current || []).filter(log => log?.address_hash && hashSet.has(log.address_hash));
+                    })(),
                 activeRoute?.id
                     ? base44.entities.InteractionLog.filter({ route_id: activeRoute.id }, '-created_date', 1000)
                     : []
@@ -1460,9 +1468,9 @@ export default function Home() {
     // saved-route layer on every outcome logged, so it reads properties through a ref.
     const routeHomeRowsRef = useRef(territoryMapRows);
     routeHomeRowsRef.current = territoryMapRows;
-    const savedRouteMapManifestKey = savedRoutes.map(route => (
-        `${route.id}:${route.updated_date || ''}:${(route.property_hashes || []).join(',')}`
-    )).join('|');
+    const savedRouteMapManifestKey = useMemo(() => (
+        savedRoutes.map(route => `${route.id}:${routePinCacheSignature(route)}`).join('|')
+    ), [savedRoutes]);
     const { data: cachedHydratedSavedRoutes, isFetching: savedRoutePinsLoading, error: savedRoutePinsError, refetch: retrySavedRoutePins } = useQuery({
         queryKey: ['savedRouteMapProperties', user?.id, user?.email, savedRouteMapManifestKey, territoryMapRows.length, territoryOverviewLoading],
         enabled: !!user?.email && savedRoutes.length > 0,

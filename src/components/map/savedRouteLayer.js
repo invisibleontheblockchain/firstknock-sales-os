@@ -50,6 +50,29 @@ function doorLabelText(property, style) {
     return (property.street_name || '').split(' ')[0];
 }
 
+function simplifyOverviewLatLngs(points, minStepDeg = 0.0012) {
+    if (!Array.isArray(points) || points.length <= 1000) {
+        return points.map(p => [Number(p.lat), Number(p.lng)]);
+    }
+    const minStepSq = minStepDeg * minStepDeg;
+    const out = [[Number(points[0].lat), Number(points[0].lng)]];
+    let lastLat = out[0][0];
+    let lastLng = out[0][1];
+    for (let i = 1; i < points.length - 1; i += 1) {
+        const lat = Number(points[i].lat);
+        const lng = Number(points[i].lng);
+        const dLat = lat - lastLat;
+        const dLng = lng - lastLng;
+        if ((dLat * dLat + dLng * dLng) >= minStepSq) {
+            out.push([lat, lng]);
+            lastLat = lat;
+            lastLng = lng;
+        }
+    }
+    out.push([Number(points[points.length - 1].lat), Number(points[points.length - 1].lng)]);
+    return out;
+}
+
 /**
  * @returns {{ group: L.LayerGroup, doorPins: L.CircleMarker[] }}
  * doorPins are returned so the caller can resize them on a zoom band change.
@@ -84,9 +107,10 @@ export function buildSavedRouteGroup({ doors, linePoints, centerPoint, number, c
     // Route lines are added before door pins so a route-colored line can never
     // cover a smaller outcome-colored pin at wide zoom levels.
     if (!style.overviewOnly && style.showRouteLines && linePoints.length > 1) {
-        const latLngs = linePoints.map(p => [Number(p.lat), Number(p.lng)]);
+        const latLngs = simplifyOverviewLatLngs(linePoints, 0.0010);
+        const hitLatLngs = linePoints.length > 1000 ? simplifyOverviewLatLngs(linePoints, 0.0015) : latLngs;
 
-        const hitLine = L.polyline(latLngs, { color: 'transparent', weight: 26, opacity: 0, interactive: true });
+        const hitLine = L.polyline(hitLatLngs, { color: 'transparent', weight: 26, opacity: 0, interactive: true });
         hitLine.on('click', selectRoute);
         group.addLayer(hitLine);
 
@@ -101,8 +125,12 @@ export function buildSavedRouteGroup({ doors, linePoints, centerPoint, number, c
     }
 
     {
+        const shouldThinOverview = doors.length > 1200;
+        const cellDeg = 0.0018;
+        const occupied = shouldThinOverview ? new Set() : null;
         let drawn = 0;
-        for (const property of doors) {
+        for (let index = 0; index < doors.length; index += 1) {
+            const property = doors[index];
             if (style.overviewOnly) break;
             if (drawn >= MAX_DOOR_PINS_PER_ROUTE) break;
             if (!passesQuickFilter(property, style.quickFilter)) continue;
@@ -110,9 +138,19 @@ export function buildSavedRouteGroup({ doors, linePoints, centerPoint, number, c
             // Keep outcome pins visible in the saved-route overview even when
             // unvisited route details are hidden.
             if (!style.showRouteDetails && !hasDecision) continue;
-            drawn++;
-
             const point = [Number(property.lat), Number(property.lng)];
+            if (shouldThinOverview) {
+                const bucket = `${Math.floor(point[0] / cellDeg)}:${Math.floor(point[1] / cellDeg)}`;
+                const mustKeep = hasDecision || index === 0 || index === doors.length - 1;
+                if (mustKeep) {
+                    occupied.add(bucket);
+                } else if (occupied.has(bucket)) {
+                    continue;
+                } else {
+                    occupied.add(bucket);
+                }
+            }
+            drawn++;
             // Recorded decisions use the same colors as Run Route across every saved route.
             const decisionColor = hasDecision ? outcomeColor(decisionStatus(property)) : null;
             // No separate transparent hitbox: the global 12px canvas tap slop

@@ -661,8 +661,20 @@ export default function RepHome() {
     queryKey: ['routeLogs', activeRoute?.id],
     queryFn: async () => {
       if (activeRoute?.property_hashes?.length > 0) {
+        const ROUTE_HASH_FILTER_LIMIT = 250;
+        const hashes = activeRoute.property_hashes;
+        const useRemoteHashFilter = hashes.length <= ROUTE_HASH_FILTER_LIMIT;
         const [hashLogsRes, routeLogsRes] = await Promise.all([
-          withReadDeadline(() => base44.entities.InteractionLog.filter({ address_hash: activeRoute.property_hashes }, '-created_date', 1000)),
+          useRemoteHashFilter
+            ? withReadDeadline(() => base44.entities.InteractionLog.filter({ address_hash: hashes }, '-created_date', 1000))
+            : (user?.email
+              ? withReadDeadline(() => base44.entities.InteractionLog.filter({ created_by: user.email }, '-created_date', 500))
+                .then((res) => {
+                  const hashSet = new Set(hashes);
+                  const rows = Array.isArray(res) ? res : res?.items || [];
+                  return rows.filter((log) => log?.address_hash && hashSet.has(log.address_hash));
+                })
+              : []),
           activeRoute.id ? withReadDeadline(() => base44.entities.InteractionLog.filter({ route_id: activeRoute.id }, '-created_date', 1000)) : []
         ]);
         const merged = [...(Array.isArray(hashLogsRes) ? hashLogsRes : hashLogsRes?.items || []), ...(Array.isArray(routeLogsRes) ? routeLogsRes : routeLogsRes?.items || [])];

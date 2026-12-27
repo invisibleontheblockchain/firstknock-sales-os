@@ -54,9 +54,9 @@ function hookHarness(invoke = async () => ({ data: { properties: [] } })) {
     };
     vm.runInNewContext(`${executable}\nglobalThis.hook = useViewportMapProperties;`, sandbox);
     return {
-        render(data = {}, currentUser = user) {
+        render(data = {}, currentUser = user, options = undefined) {
             position = 0; effects = []; descriptors = {}; responses = data;
-            const result = sandbox.hook(currentUser);
+            const result = sandbox.hook(currentUser, options);
             effects.forEach(effect => effect());
             return { result, descriptors };
         },
@@ -245,4 +245,44 @@ test('manager outcomes wait for account, checklist and selected-property history
         const result = await callback('handleLogResult', bindings)(property, 'SOLD');
         assert.equal(result, false);
     }
+});
+
+test('pausing viewport fetches suppresses background requests and resumes when unpaused', async () => {
+    const calls = [];
+    const harness = hookHarness(async (name, body) => {
+        calls.push({ name, body });
+        return { data: { properties: [property], capped: false } };
+    });
+    const bounds = { getNorth: () => 33.9, getSouth: () => 33.6, getEast: () => -78.8, getWest: () => -79.2 };
+    const cappedBootstrap = { isSuccess: true, isLoading: false, data: { properties: [property], capped: true } };
+    const cappedOverview = { isSuccess: true, isLoading: false, data: { properties: [property], capped: true } };
+
+    let rendered = harness.render({ bootstrap: cappedBootstrap, overview: cappedOverview }, user, { pauseViewportFetches: true });
+    await rendered.result.onMapMoveEnd(bounds);
+    assert.equal(calls.length, 0, 'Routes mode must not trigger viewport fetches');
+
+    rendered = harness.render({ bootstrap: cappedBootstrap, overview: cappedOverview }, user, { pauseViewportFetches: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 1, 'Resuming Builder/all-pins mode fetches the latest paused bounds');
+    assert.equal(calls[0].name, 'getRouteCandidatesFromNeon');
+    assert.ok(calls[0].body.bounds);
+});
+
+test('paused viewport fetches hide stale viewport errors until resumed', async () => {
+    const calls = [];
+    const harness = hookHarness(async () => {
+        calls.push(1);
+        throw new Error('Viewport timed out');
+    });
+    const bounds = { getNorth: () => 33.9, getSouth: () => 33.6, getEast: () => -78.8, getWest: () => -79.2 };
+    const cappedBootstrap = { isSuccess: true, isLoading: false, data: { properties: [property], capped: true } };
+    const cappedOverview = { isSuccess: true, isLoading: false, data: { properties: [property], capped: true } };
+
+    let rendered = harness.render({ bootstrap: cappedBootstrap, overview: cappedOverview }, user, { pauseViewportFetches: false });
+    await rendered.result.onMapMoveEnd(bounds);
+    rendered = harness.render({ bootstrap: cappedBootstrap, overview: cappedOverview }, user, { pauseViewportFetches: false });
+    assert.equal(rendered.result.error?.message, 'Viewport timed out');
+
+    rendered = harness.render({ bootstrap: cappedBootstrap, overview: cappedOverview }, user, { pauseViewportFetches: true });
+    assert.equal(rendered.result.error, null, 'Stale viewport errors stay hidden while paused in Routes mode');
 });

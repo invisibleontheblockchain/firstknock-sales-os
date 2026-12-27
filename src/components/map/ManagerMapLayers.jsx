@@ -36,7 +36,66 @@ const isConfirmedSale = (property) => property?.effective_status === 'SOLD';
 // A 16 band is required, not cosmetic: without it a zoom of 16 quantized down to
 // 15, so any threshold written as `zoom >= 16` never fired until 17 and numbers
 // appeared a full step later than intended.
-const zoomStyleBand = (z) => (z >= 17 ? 17 : z >= 16 ? 16 : z >= 15 ? 15 : z >= 14 ? 14 : z >= 13 ? 13 : 12);
+const zoomStyleBand = (z) => (
+    z >= 17 ? 17 : z >= 16 ? 16 : z >= 15 ? 15 : z >= 14 ? 14
+    : z >= 13 ? 13 : z >= 12 ? 12 : z >= 11 ? 11 : z >= 10 ? 10 : 9
+);
+
+export function thinActiveRoutePoints(routePoints, { zoom, viewBox, approximateStops = null, keyOf = pinKey } = {}) {
+    if (!Array.isArray(routePoints) || routePoints.length === 0) return [];
+    const shouldThin = zoom < 14 && routePoints.length > 800;
+    const cellDeg = shouldThin ? (360 / (256 * (2 ** zoom))) * 3.5 : 0;
+    const occupied = shouldThin ? new Set() : null;
+    const selected = [];
+    for (let idx = 0; idx < routePoints.length; idx += 1) {
+        const p = routePoints[idx];
+        const lat = Number(p.lat);
+        const lng = Number(p.lng);
+        if (viewBox && (lat < viewBox.south || lat > viewBox.north || lng < viewBox.west || lng > viewBox.east)) continue;
+        if (!shouldThin) {
+            selected.push({ p, idx });
+            continue;
+        }
+        const status = p.effective_status || p.parsed_status || p.original_status || 'ELIGIBLE';
+        const bucket = `${Math.floor(lat / cellDeg)}:${Math.floor(lng / cellDeg)}`;
+        const mustKeep = idx === 0
+            || idx === routePoints.length - 1
+            || status !== 'ELIGIBLE'
+            || (approximateStops && approximateStops.has(keyOf(p)));
+        if (mustKeep) {
+            occupied.add(bucket);
+            selected.push({ p, idx });
+            continue;
+        }
+        if (occupied.has(bucket)) continue;
+        occupied.add(bucket);
+        selected.push({ p, idx });
+    }
+    return selected;
+}
+
+export function simplifyRouteLinePoints(points, zoom) {
+    if (!Array.isArray(points) || points.length <= 1000 || zoom >= 14) return points;
+    const minStepDeg = (360 / (256 * (2 ** zoom))) * 2;
+    const minStepSq = minStepDeg * minStepDeg;
+    const simplified = [points[0]];
+    let lastLat = Number(points[0].lat);
+    let lastLng = Number(points[0].lng);
+    for (let i = 1; i < points.length - 1; i += 1) {
+        const p = points[i];
+        const lat = Number(p.lat);
+        const lng = Number(p.lng);
+        const dLat = lat - lastLat;
+        const dLng = lng - lastLng;
+        if ((dLat * dLat + dLng * dLng) >= minStepSq) {
+            simplified.push(p);
+            lastLat = lat;
+            lastLng = lng;
+        }
+    }
+    simplified.push(points[points.length - 1]);
+    return simplified;
+}
 
 const getRouteColor = (route, routeNumber = 1) => {
     if (route?.display_color) return route.display_color;
@@ -107,9 +166,9 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
         const entries = [];
         // Stop numbers follow the walking order; kept-on-file doors get none.
         const walkingNumbers = walkingStopNumbers(routePoints, pinKey);
-        routePoints.forEach((p, idx) => {
+        const displayStops = thinActiveRoutePoints(routePoints, { zoom, viewBox, approximateStops, keyOf: pinKey });
+        displayStops.forEach(({ p, idx }) => {
             const point = [Number(p.lat), Number(p.lng)];
-            if (point[0] < viewBox.south || point[0] > viewBox.north || point[1] < viewBox.west || point[1] > viewBox.east) return;
             const sold = isConfirmedSale(p);
             const status = p.effective_status || p.parsed_status || p.original_status || 'ELIGIBLE';
             const hasDecision = status !== 'ELIGIBLE';
@@ -122,14 +181,21 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
             // Approximate road access: an amber outline marks the stop.
             const approximate = approximateStops.has(pinKey(p));
             if (showLabel) labelsDrawn++;
+            const radius = emphasized ? dotSize + 1.5 : dotSize;
+            const strokeColor = approximate ? APPROXIMATE_ACCESS_COLOR : '#fff';
+            const weight = approximate ? (wideView ? 1.5 : 2.5) : emphasized ? 1.5 : wideView ? 0.4 : 1;
+            const labelColor = hasDecision ? outcomeColor(status) : 'rgba(255,255,255,0.9)';
+            const labelSize = sold ? Math.max(11, numberFontSize) : numberFontSize;
+            const labelWeight = sold ? 800 : 600;
             entries.push({
                 key: `${pinKey(p)}:${idx}`, point, payload: { ...p, route_position: stopNumber },
+                styleKey: `${radius}|${color}|${strokeColor}|${weight}|${showLabel ? `${stopNumber}:${labelColor}:${labelSize}:${labelWeight}` : ''}`,
                 style: {
-                    radius: emphasized ? dotSize + 1.5 : dotSize, fillColor: color, fillOpacity: 1,
-                    color: approximate ? APPROXIMATE_ACCESS_COLOR : '#fff',
-                    weight: approximate ? (wideView ? 1.5 : 2.5) : emphasized ? 1.5 : wideView ? 0.4 : 1,
-                    stopLabel: showLabel ? { text: stopNumber, color: hasDecision ? outcomeColor(status) : 'rgba(255,255,255,0.9)',
-                        size: sold ? Math.max(11, numberFontSize) : numberFontSize, weight: sold ? 800 : 600, offsetY: -5 } : null,
+                    radius, fillColor: color, fillOpacity: 1,
+                    color: strokeColor,
+                    weight,
+                    stopLabel: showLabel ? { text: stopNumber, color: labelColor,
+                        size: labelSize, weight: labelWeight, offsetY: -5 } : null,
                 },
             });
         });
@@ -146,6 +212,7 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
 
     // These straight connectors show stop order. Road verification and mileage
     // are calculated separately and never change the map's display style.
+    const wideLineZoom = zoom < 14 && routeLinePoints.length > 1000 ? zoom : 14;
     useEffect(() => {
         if (!groupRef.current) groupRef.current = L.layerGroup().addTo(map);
         const group = groupRef.current;
@@ -155,7 +222,8 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
             lineRef.current = null;
             return;
         }
-        const points = routeLinePoints.map(p => [Number(p.lat), Number(p.lng)]);
+        const displayLinePoints = simplifyRouteLinePoints(routeLinePoints, wideLineZoom);
+        const points = displayLinePoints.map(p => [Number(p.lat), Number(p.lng)]);
         const style = { color: getRouteColor(activeRoute, activeRoute?.route_number || 1), weight: 2.5,
             opacity: Math.max(0.75, mapSettings.lineOpacity || 0), dashArray: lineDashArray || '4,6', interactive: false };
         if (!lineRef.current) {
@@ -163,7 +231,7 @@ export function ActiveRouteLayer({ activeRoute, mapSettings, pinSize, lineDashAr
             group.addLayer(lineRef.current);
         } else lineRef.current.setLatLngs(points).setStyle(style);
         lineRef.current.bringToBack();
-    }, [map, activeRoute, routeLinePoints, mapSettings.lineOpacity, lineDashArray, decisionFilterActive]);
+    }, [map, activeRoute, routeLinePoints, wideLineZoom, mapSettings.lineOpacity, lineDashArray, decisionFilterActive]);
 
     useEffect(() => () => {
         if (groupRef.current) map.removeLayer(groupRef.current);
@@ -587,10 +655,15 @@ function SavedRoutesLayer({
                     dotSize: dotSizeRef.current,
                     onSelect: () => setActiveRoute({ ...route, route_number: globalNumber, display_color: repColor }),
                 });
-                entry = { ...built, signature, attached: false };
+                entry = { ...built, signature, dotSize: dotSizeRef.current, attached: false };
                 cache.set(route.id, entry);
             }
             if (!entry.attached) {
+                if (entry.dotSize !== dotSizeRef.current) {
+                    const nextSize = dotSizeRef.current;
+                    entry.doorPins.forEach(pin => pin.setRadius(pin.__sold ? nextSize + 2 : nextSize));
+                    entry.dotSize = nextSize;
+                }
                 container.addLayer(entry.group);
                 entry.attached = true;
             }
@@ -611,7 +684,9 @@ function SavedRoutesLayer({
     useEffect(() => {
         dotSizeRef.current = dotSize;
         cacheRef.current.forEach(entry => {
+            if (!entry.attached) return;
             entry.doorPins.forEach(pin => pin.setRadius(pin.__sold ? dotSize + 2 : dotSize));
+            entry.dotSize = dotSize;
         });
     }, [dotSize]);
 

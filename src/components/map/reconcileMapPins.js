@@ -5,7 +5,7 @@ export function reconcileMapPins(store, entries, { create, remove }) {
     const counts = { added: 0, removed: 0, moved: 0, styled: 0 };
     for (const entry of entries) {
         keep.add(entry.key);
-        const styleKey = JSON.stringify(entry.style);
+        const styleKey = typeof entry.styleKey === 'string' ? entry.styleKey : JSON.stringify(entry.style);
         let record = store.get(entry.key);
         if (!record) {
             record = { marker: create(entry), point: entry.point, styleKey };

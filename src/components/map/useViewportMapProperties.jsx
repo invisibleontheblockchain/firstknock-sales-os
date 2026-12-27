@@ -18,7 +18,7 @@ const EMPTY_PROPERTIES = [];
 
 const quantize = (v) => Math.round(v * 50) / 50; // 0.02° grid → stable, reusable fetch keys
 
-export default function useViewportMapProperties(user) {
+export default function useViewportMapProperties(user, { pauseViewportFetches = false } = {}) {
     const [viewportState, setViewportProperties] = useState({ scope: null, properties: [] });
     const [viewportFailure, setViewportFailure] = useState(null);
     const mergedRef = useRef(new Map());
@@ -26,6 +26,8 @@ export default function useViewportMapProperties(user) {
     const inFlightRef = useRef(null);
     const cappedRef = useRef(false);
     const latestBoundsRef = useRef(null);
+    const pauseViewportFetchesRef = useRef(pauseViewportFetches);
+    pauseViewportFetchesRef.current = pauseViewportFetches;
     const scopeKey = JSON.stringify(mapTerritoryQueryKey(user));
     const scopeRef = useRef(scopeKey);
     scopeRef.current = scopeKey;
@@ -54,7 +56,7 @@ export default function useViewportMapProperties(user) {
         gcTime: 1000 * 60 * 30,
         refetchOnWindowFocus: false,
         refetchOnMount: false,
-        queryFn: () => withReadDeadline(() => fetchMapTerritory((...args) => base44.functions.invoke(...args), user, MAP_OVERVIEW_LIMIT), 30_000),
+        queryFn: () => withReadDeadline(() => fetchMapTerritory((...args) => base44.functions.invoke(...args), user, MAP_OVERVIEW_LIMIT), 45_000),
         enabled: !!user && bootstrap.data?.capped === true,
     });
     const baseResult = bootstrap.data?.capped ? (overview.data || bootstrap.data) : bootstrap.data;
@@ -65,6 +67,7 @@ export default function useViewportMapProperties(user) {
     const onMapMoveEnd = useCallback(async (bounds) => {
         latestBoundsRef.current = bounds;
         if (!cappedRef.current || !bounds?.getNorth || inFlightRef.current) return;
+        if (pauseViewportFetchesRef.current) return;
         const north = bounds.getNorth(), south = bounds.getSouth(), east = bounds.getEast(), west = bounds.getWest();
         if (north - south > MAX_VIEWPORT_SPAN_DEG || east - west > MAX_VIEWPORT_SPAN_DEG) return;
 
@@ -86,7 +89,7 @@ export default function useViewportMapProperties(user) {
                 sold_months: 'all',
                 limit: VIEWPORT_LIMIT,
                 fields: 'map'
-            }));
+            }), 25_000);
             if (scopeRef.current !== request.scope) return;
             if (!Array.isArray(res.data?.properties)) throw new Error('Viewport homes could not be loaded.');
             setViewportFailure(null);
@@ -121,8 +124,8 @@ export default function useViewportMapProperties(user) {
     // The map now mounts before the territory request completes. Its initial
     // bounds must still be filled when the full overview reaches its cap.
     useEffect(() => {
-        if (isOverviewReady) onMapMoveEnd(latestBoundsRef.current);
-    }, [isOverviewReady, baseResult, onMapMoveEnd]);
+        if (isOverviewReady && !pauseViewportFetches) onMapMoveEnd(latestBoundsRef.current);
+    }, [isOverviewReady, baseResult, pauseViewportFetches, onMapMoveEnd]);
 
     const retry = useCallback(async () => {
         const initial = await bootstrap.refetch();
@@ -138,7 +141,7 @@ export default function useViewportMapProperties(user) {
         isOverviewReady,
         isLoadingOverview: bootstrap.isLoading || (!!bootstrap.data?.capped && overview.isLoading),
         error: bootstrap.error || (bootstrap.data?.capped ? overview.error : null)
-            || (viewportFailure?.scope === scopeKey ? viewportFailure.error : null),
+            || (!pauseViewportFetches && viewportFailure?.scope === scopeKey ? viewportFailure.error : null),
         retry,
         onMapMoveEnd
     };

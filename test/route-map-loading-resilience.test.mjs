@@ -289,3 +289,13 @@ test('returning to the map immediately displays pins from a warm query cache', (
     assert.equal(sandbox.displayed[0].properties[0].address_hash, 'cached-house');
 });
 
+test('large routes memoize manifest signatures and skip oversized address_hash InteractionLog filters', () => {
+    const home = read('src/pages/Home.jsx');
+    assert.match(home, /const savedRouteMapManifestKey = useMemo\(\(\) => \(\s*savedRoutes\.map\(route => `\$\{route\.id\}:\$\{routePinCacheSignature\(route\)\}`\)\.join\('\|'\)\s*\), \[savedRoutes\]\);/);
+    assert.doesNotMatch(home, /property_hashes \|\| \[\]\)\.join\(','\)/);
+    assert.match(home, /const ROUTE_HASH_FILTER_LIMIT = 250;[\s\S]{0,200}const useRemoteHashFilter = hashes\.length > 0 && hashes\.length <= ROUTE_HASH_FILTER_LIMIT;/);
+    assert.match(home, /pauseViewportFetches: mode === 'analyze' && !showAllProperties/);
+
+    const repHome = read('src/pages/RepHome.jsx');
+    assert.match(repHome, /const ROUTE_HASH_FILTER_LIMIT = 250;[\s\S]{0,200}const useRemoteHashFilter = hashes\.length <= ROUTE_HASH_FILTER_LIMIT;/);
+});
