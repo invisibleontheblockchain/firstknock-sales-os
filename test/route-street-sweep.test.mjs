@@ -495,3 +495,81 @@ test('initial, manager, and rep optimization keep whole streets contiguous', asy
     );
     assert.doesNotMatch(repSource, /optimizeRouteWithBounds/);
 });
+
+test('1,200-home multi-county pull (>500 blocks) stays compact, contiguous, and deterministic', () => {
+    const towns = [
+        { lat: 34.85, lng: -82.40, weight: 0.40, spreadLat: 0.09, spreadLng: 0.09 },
+        { lat: 34.94, lng: -82.22, weight: 0.16, spreadLat: 0.05, spreadLng: 0.06 },
+        { lat: 34.74, lng: -82.25, weight: 0.16, spreadLat: 0.05, spreadLng: 0.06 },
+        { lat: 34.83, lng: -82.60, weight: 0.11, spreadLat: 0.04, spreadLng: 0.05 },
+        { lat: 34.68, lng: -82.84, weight: 0.09, spreadLat: 0.04, spreadLng: 0.05 },
+        { lat: 34.76, lng: -83.06, weight: 0.08, spreadLat: 0.04, spreadLng: 0.05 },
+    ];
+    let seed = 0x1234abcd;
+    const rand = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 0x100000000;
+    };
+
+    const streetCount = 800;
+    const streets = Array.from({ length: streetCount }, (_, idx) => {
+        const pick = rand();
+        let sum = 0;
+        let town = towns[towns.length - 1];
+        for (const candidate of towns) {
+            sum += candidate.weight;
+            if (pick <= sum) { town = candidate; break; }
+        }
+        return {
+            name: `Corridor ${idx} Rd`,
+            lat: town.lat + (rand() - 0.5) * 2 * town.spreadLat,
+            lng: town.lng + (rand() - 0.5) * 2 * town.spreadLng,
+        };
+    });
+
+    const homes = Array.from({ length: 1200 }, (_, i) => {
+        const st = streets[i < streetCount ? i : i % streetCount];
+        return property(
+            `home-${i}`,
+            st.name,
+            100 + Math.floor(i / streetCount) * 2,
+            Number((st.lng + (i % 3) * 0.0002).toFixed(6)),
+            Number((st.lat + (i % 2) * 0.0001).toFixed(6)),
+        );
+    });
+
+    const sweptForward = optimizeRouteByStreetSweep(homes);
+    const sweptReversed = optimizeRouteByStreetSweep([...homes].reverse());
+    assertEveryStreetIsContiguous(sweptForward);
+    assertSameDoors(sweptForward, homes);
+    assert.deepEqual(sweptForward.map(({ id }) => id), sweptReversed.map(({ id }) => id));
+
+    const [generated] = generateOptimizedRoutes(homes, 10000, null, [], { excludeTerminal: false });
+    assertEveryStreetIsContiguous(generated.properties);
+    assertSameDoors(generated.properties, homes);
+
+    const scanline = [...streets].sort((a, b) => {
+        const rowA = Math.floor(a.lat / 0.01);
+        const rowB = Math.floor(b.lat / 0.01);
+        if (rowA !== rowB) return rowA - rowB;
+        return rowA % 2 === 0 ? a.lng - b.lng : b.lng - a.lng;
+    });
+    const approxMiles = (a, b) => {
+        const dLat = (b.lat - a.lat) * 69;
+        const dLng = (b.lng - a.lng) * 69 * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+        return Math.hypot(dLat, dLng);
+    };
+    const scanlineMiles = scanline.slice(1).reduce((s, p, i) => s + approxMiles(scanline[i], p), 0);
+    const actualMiles = generated.properties.slice(1).reduce((s, p, i) => s + approxMiles(generated.properties[i], p), 0);
+    let jumpsOver15Miles = 0;
+    for (let i = 1; i < generated.properties.length; i += 1) {
+        if (approxMiles(generated.properties[i - 1], generated.properties[i]) > 15) {
+            jumpsOver15Miles += 1;
+        }
+    }
+    assert.ok(
+        actualMiles < scanlineMiles * 0.5,
+        `expected <50% of horizontal scanline (${actualMiles.toFixed(1)} vs ${scanlineMiles.toFixed(1)} mi)`,
+    );
+    assert.ok(jumpsOver15Miles <= 2, `too many >15 mi jumps: ${jumpsOver15Miles}`);
+});

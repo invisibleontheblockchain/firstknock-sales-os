@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { completeServerRoadAwareRoutes } from '../base44/shared/roadAwareBetaServer.js';
+import { optimizeRouteWithBounds } from '../base44/shared/routeBounds.js';
 
 import { calculateRouteDistanceMiles } from '../src/lib/routeBounds.js';
 import { geocodeAddress } from '../src/lib/geocoding.js';
@@ -28,6 +29,7 @@ function loadBackendHandler(path, base44) {
   vm.runInNewContext(executable, {
     console,
     completeServerRoadAwareRoutes,
+    optimizeRouteWithBounds,
     createClientFromRequest: () => base44,
     Deno: { serve: (registeredHandler) => { handler = registeredHandler; } },
     Request,

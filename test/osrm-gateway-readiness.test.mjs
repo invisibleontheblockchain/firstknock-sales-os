@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import { fetchRoadCostRows, fetchRoadMatrix, ROAD_MATCH_MAX_RADIUS_METERS } from '../base44/shared/roadMatrix.js';
 import { measureRoadPath, ROUTE_CHUNK_POINTS, ROUTE_MATCH_RADIUS_METERS } from '../base44/shared/roadPathMeasure.js';
 import { completeServerRoadAwareRoutes } from '../base44/shared/roadAwareBetaServer.js';
+import { readOsrmProvider } from '../base44/shared/osrmProvider.js';
+import { readRoadBetaProvider } from '../base44/shared/roadAwareBetaService.js';
 
 const ENGINE = 'https://roads.test';
 const originalFetch = globalThis.fetch;
@@ -166,4 +168,21 @@ test('route generation keeps every route when the road engine is unset or refusi
             assert.deepEqual(completed[0].properties.map((p) => p.address_hash).sort(), ['a', 'b', 'c', 'd']);
         }
     } finally { globalThis.fetch = originalFetch; }
+});
+
+test('gateway secret readers accept OSRM_GATEWAY_TOKEN as a fallback while preferring OSRM_GATEWAY_KEY', () => {
+    const readFrom = (map) => (name) => map[name] || '';
+    const base = { OSRM_BASE_URL: 'https://gateway.example' };
+    assert.equal(readOsrmProvider(readFrom({ ...base, OSRM_GATEWAY_KEY: 'primary' })).gatewayKey, 'primary');
+    assert.equal(readOsrmProvider(readFrom({ ...base, OSRM_GATEWAY_TOKEN: 'alias' })).gatewayKey, 'alias');
+    assert.equal(readOsrmProvider(readFrom({ ...base, OSRM_GATEWAY_KEY: 'primary', OSRM_GATEWAY_TOKEN: 'alias' })).gatewayKey, 'primary');
+
+    const betaBase = {
+        ...base,
+        ROAD_AWARE_OSRM_BUILD_FINGERPRINT: 'a'.repeat(64),
+        ROAD_AWARE_OSRM_DATA_VERSION: 'us-car-20261016',
+    };
+    assert.equal(readRoadBetaProvider(readFrom({ ...betaBase, OSRM_GATEWAY_TOKEN: 'alias' })).token, 'alias');
+    assert.equal(readRoadBetaProvider(readFrom({ ...betaBase, OSRM_GATEWAY_KEY: 'primary', OSRM_GATEWAY_TOKEN: 'alias' })).token, 'primary');
+    assert.equal(readRoadBetaProvider(readFrom({ ...betaBase, ROAD_AWARE_OSRM_GATEWAY_TOKEN: 'beta', OSRM_GATEWAY_KEY: 'primary', OSRM_GATEWAY_TOKEN: 'alias' })).token, 'beta');
 });

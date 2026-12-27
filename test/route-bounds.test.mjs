@@ -142,3 +142,118 @@ test('large bounded routes still reserve a final door near the fixed finish when
     assert.equal(optimized.length, doors.length);
     assert.equal(optimized.at(-1).id, closestToFinish.id);
 });
+
+function seededUnit(seedState) {
+    seedState.value = (Math.imul(seedState.value, 1664525) + 1013904223) >>> 0;
+    return seedState.value / 0x100000000;
+}
+
+function buildMultiCountyStops(count) {
+    const towns = [
+        { lat: 34.85, lng: -82.40, weight: 0.40, spreadLat: 0.09, spreadLng: 0.09 },
+        { lat: 34.94, lng: -82.22, weight: 0.16, spreadLat: 0.05, spreadLng: 0.06 },
+        { lat: 34.74, lng: -82.25, weight: 0.16, spreadLat: 0.05, spreadLng: 0.06 },
+        { lat: 34.83, lng: -82.60, weight: 0.11, spreadLat: 0.04, spreadLng: 0.05 },
+        { lat: 34.68, lng: -82.84, weight: 0.09, spreadLat: 0.04, spreadLng: 0.05 },
+        { lat: 34.76, lng: -83.06, weight: 0.08, spreadLat: 0.04, spreadLng: 0.05 },
+    ];
+    const rng = { value: 0x51a7beef };
+    const stops = [];
+    for (let i = 0; i < count; i += 1) {
+        const pick = seededUnit(rng);
+        let cumulative = 0;
+        let town = towns[towns.length - 1];
+        for (const candidate of towns) {
+            cumulative += candidate.weight;
+            if (pick <= cumulative) { town = candidate; break; }
+        }
+        const lat = town.lat + (seededUnit(rng) - 0.5) * 2 * town.spreadLat;
+        const lng = town.lng + (seededUnit(rng) - 0.5) * 2 * town.spreadLng;
+        stops.push(stop(`mc-${i}`, Number(lat.toFixed(6)), Number(lng.toFixed(6))));
+    }
+    return stops;
+}
+
+function horizontalScanlineMiles(stops) {
+    const cellSize = 0.01;
+    const sorted = [...stops].sort((a, b) => {
+        const rowA = Math.floor(a.lat / cellSize);
+        const rowB = Math.floor(b.lat / cellSize);
+        if (rowA !== rowB) return rowA - rowB;
+        return rowA % 2 === 0 ? a.lng - b.lng : b.lng - a.lng;
+    });
+    return calculateRouteDistanceMiles(sorted);
+}
+
+test('1,200-stop multi-county tour avoids horizontal scanline stripes, stays deterministic, and respects bounds', () => {
+    const stops = buildMultiCountyStops(1200);
+    const scanlineDistance = horizontalScanlineMiles(stops);
+
+    const startedAt = performance.now();
+    const forward = optimizeRouteWithBounds(stops);
+    const elapsedMs = performance.now() - startedAt;
+    const reversed = optimizeRouteWithBounds([...stops].reverse());
+
+    assert.equal(forward.length, stops.length);
+    assert.deepEqual(forward.map(({ id }) => id).sort(), stops.map(({ id }) => id).sort());
+    assert.deepEqual(forward.map(({ id }) => id), reversed.map(({ id }) => id));
+    assert.ok(elapsedMs < 2000, `1,200-stop optimization took ${elapsedMs.toFixed(1)}ms`);
+
+    const forwardDistance = calculateRouteDistanceMiles(forward);
+    const nnOnlyDistance = calculateRouteDistanceMiles(
+        optimizeRouteWithBounds(stops, { max2OptPasses: 0 }),
+    );
+    assert.ok(
+        forwardDistance < scanlineDistance * 0.5,
+        `expected < 50% of scanline distance (${forwardDistance.toFixed(1)} vs ${scanlineDistance.toFixed(1)} mi)`,
+    );
+    assert.ok(
+        forwardDistance < nnOnlyDistance * 0.9,
+        `expected local search to beat NN-only by >10% (${forwardDistance.toFixed(1)} vs ${nnOnlyDistance.toFixed(1)} mi)`,
+    );
+
+    let jumpsOver15Miles = 0;
+    for (let i = 1; i < forward.length; i += 1) {
+        if (haversineDistanceMiles(forward[i - 1], forward[i]) > 15) jumpsOver15Miles += 1;
+    }
+    assert.equal(jumpsOver15Miles, 0, `unexpected >15 mi jumps: ${jumpsOver15Miles}`);
+
+    const walhallaStart = { lat: 34.76, lng: -83.07 };
+    const greerEnd = { lat: 34.95, lng: -82.21 };
+    const bounded = optimizeRouteWithBounds(stops, {
+        startLocation: walhallaStart,
+        endLocation: greerEnd,
+    });
+    const boundedDistance = calculateRouteDistanceMiles(bounded, {
+        startLocation: walhallaStart,
+        endLocation: greerEnd,
+    });
+    assert.equal(bounded.length, stops.length);
+    assert.ok(haversineDistanceMiles(walhallaStart, bounded[0]) < 5);
+    assert.ok(haversineDistanceMiles(bounded.at(-1), greerEnd) < 5);
+    assert.ok(boundedDistance < scanlineDistance * 0.5);
+});
+
+test('large spatial solver handles duplicate and identical coordinates safely above 300 stops', () => {
+    const fourCoords = [
+        { lat: 34.85, lng: -82.40 },
+        { lat: 34.86, lng: -82.40 },
+        { lat: 34.85, lng: -82.39 },
+        { lat: 34.86, lng: -82.39 },
+    ];
+    const duplicated = Array.from({ length: 360 }, (_, i) => {
+        const pt = fourCoords[i % fourCoords.length];
+        return stop(`dup-${i}`, pt.lat, pt.lng);
+    });
+    const allSame = Array.from({ length: 350 }, (_, i) => stop(`same-${i}`, 34.85, -82.40));
+
+    for (const fixture of [duplicated, allSame]) {
+        const startedAt = performance.now();
+        const ordered = optimizeRouteWithBounds(fixture);
+        const elapsedMs = performance.now() - startedAt;
+        assert.equal(ordered.length, fixture.length);
+        assert.deepEqual(ordered.map(({ id }) => id).sort(), fixture.map(({ id }) => id).sort());
+        assert.ok(Number.isFinite(calculateRouteDistanceMiles(ordered)));
+        assert.ok(elapsedMs < 1000, `duplicate-coordinate solve took ${elapsedMs.toFixed(1)}ms`);
+    }
+});

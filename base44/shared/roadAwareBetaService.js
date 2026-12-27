@@ -45,7 +45,7 @@ export function readRoadBetaProvider(readSecret) {
         provider = vehicleProviderConfig({ baseUrl: readSecret('ROAD_AWARE_OSRM_BASE_URL') || readSecret('OSRM_BASE_URL'),
             profile: 'car', production: true });
     } catch { /* Explicit availability. */ }
-    const token = readSecret('ROAD_AWARE_OSRM_GATEWAY_TOKEN') || readSecret('OSRM_GATEWAY_KEY');
+    const token = readSecret('ROAD_AWARE_OSRM_GATEWAY_TOKEN') || readSecret('OSRM_GATEWAY_KEY') || readSecret('OSRM_GATEWAY_TOKEN');
     const fingerprint = readSecret('ROAD_AWARE_OSRM_BUILD_FINGERPRINT'), dataVersion = readSecret('ROAD_AWARE_OSRM_DATA_VERSION');
     const coverage = parseRoadCoverage(readSecret('OSRM_COVERAGE_BOUNDS'));
     const available = Boolean(provider && /^[a-f0-9]{64}$/.test(fingerprint) && dataVersion && token);

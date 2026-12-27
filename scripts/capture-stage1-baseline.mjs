@@ -27,6 +27,7 @@ import { createServer } from 'vite';
 import { buildStreetBlocks, roadAwareStreetSweep } from '../base44/shared/roadAwareStreetSweep.js';
 import { buildRoutingUnits } from '../base44/shared/routingUnits.js';
 import { completeServerRoadAwareRoutes } from '../base44/shared/roadAwareBetaServer.js';
+import { optimizeRouteWithBounds } from '../base44/shared/routeBounds.js';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(scriptDir, '..');
@@ -69,6 +70,7 @@ function loadBackendHandler() {
     vm.runInNewContext(transpiled.outputText.replace(/^import .*;\s*$/gm, ''), {
         console,
         completeServerRoadAwareRoutes,
+        optimizeRouteWithBounds,
         createClientFromRequest: () => ({ auth: { me: async () => ({ id: 'stage1_baseline_user' }) } }),
         Deno: { serve: (registered) => { handler = registered; } },
         Request,

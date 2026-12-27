@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { completeServerRoadAwareRoutes } from '../base44/shared/roadAwareBetaServer.js';
+import { optimizeRouteWithBounds } from '../base44/shared/routeBounds.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(testDir, '..');
@@ -27,6 +28,7 @@ function loadBackendHandler() {
   vm.runInNewContext(executable, {
     console,
     completeServerRoadAwareRoutes,
+    optimizeRouteWithBounds,
     createClientFromRequest: () => ({
       auth: { me: async () => ({ id: 'route_test_user' }) },
     }),
@@ -247,4 +249,88 @@ test('large backend orients a complete street sweep against both fixed endpoints
   assert.equal(route.metadata.routing.road_network_used, false);
   assert.equal(result.routing_metadata.strategy, 'canonical_street_subdivision_continuity');
   assert.equal(result.routing_metadata.fallback_reason, 'road_network_unavailable_in_large_route_backend');
+});
+
+test('large backend avoids horizontal scanlines on 1,000 multi-county homes (>500 blocks) and honors bounds', async () => {
+  const towns = [
+    { lat: 34.85, lng: -82.40, weight: 0.40, spreadLat: 0.08, spreadLng: 0.08 },
+    { lat: 34.94, lng: -82.22, weight: 0.16, spreadLat: 0.05, spreadLng: 0.05 },
+    { lat: 34.74, lng: -82.25, weight: 0.16, spreadLat: 0.05, spreadLng: 0.05 },
+    { lat: 34.83, lng: -82.60, weight: 0.11, spreadLat: 0.04, spreadLng: 0.04 },
+    { lat: 34.68, lng: -82.84, weight: 0.09, spreadLat: 0.04, spreadLng: 0.04 },
+    { lat: 34.76, lng: -83.06, weight: 0.08, spreadLat: 0.04, spreadLng: 0.04 },
+  ];
+  let seed = 0x9e3779b9;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const streetCount = 700;
+  const streets = Array.from({ length: streetCount }, (_, idx) => {
+    const pick = rand();
+    let sum = 0;
+    let town = towns[towns.length - 1];
+    for (const candidate of towns) {
+      sum += candidate.weight;
+      if (pick <= sum) { town = candidate; break; }
+    }
+    return {
+      name: `Backend Road ${idx}`,
+      lat: town.lat + (rand() - 0.5) * 2 * town.spreadLat,
+      lng: town.lng + (rand() - 0.5) * 2 * town.spreadLng,
+    };
+  });
+  const properties = Array.from({ length: 1000 }, (_, i) => {
+    const st = streets[i < streetCount ? i : i % streetCount];
+    return property({
+      id: `be-${i}`,
+      subdivision: '',
+      street: st.name,
+      house: 100 + Math.floor(i / streetCount) * 2,
+      lat: Number((st.lat + (i % 2) * 0.0001).toFixed(6)),
+      lng: Number((st.lng + (i % 3) * 0.0001).toFixed(6)),
+    });
+  });
+
+  const forward = await generate(properties, { houses_per_route: 1000 });
+  const reversed = await generate([...properties].reverse(), { houses_per_route: 1000 });
+  assert.equal(forward.routes.length, 1);
+  const output = forward.routes[0].properties;
+  assert.equal(output.length, properties.length);
+  assert.deepEqual(output.map(({ id }) => id), reversed.routes[0].properties.map(({ id }) => id));
+  assert.deepEqual(output.map(({ id }) => id).sort(), properties.map(({ id }) => id).sort());
+
+  const approxMiles = (a, b) => {
+    const dLat = (b.lat - a.lat) * 69;
+    const dLng = (b.lng - a.lng) * 69 * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+    return Math.hypot(dLat, dLng);
+  };
+  const scanline = [...properties].sort((a, b) => {
+    const rowA = Math.floor(a.lat / 0.01);
+    const rowB = Math.floor(b.lat / 0.01);
+    if (rowA !== rowB) return rowA - rowB;
+    return rowA % 2 === 0 ? a.lng - b.lng : b.lng - a.lng;
+  });
+  const scanlineMiles = scanline.slice(1).reduce((s, p, i) => s + approxMiles(scanline[i], p), 0);
+  const actualMiles = output.slice(1).reduce((s, p, i) => s + approxMiles(output[i], p), 0);
+  let jumpsOver15Miles = 0;
+  for (let i = 1; i < output.length; i += 1) {
+    if (approxMiles(output[i - 1], output[i]) > 15) jumpsOver15Miles += 1;
+  }
+  assert.ok(
+    actualMiles < scanlineMiles * 0.5,
+    `backend route should beat horizontal scanline (${actualMiles.toFixed(1)} vs ${scanlineMiles.toFixed(1)} mi)`,
+  );
+  assert.ok(jumpsOver15Miles <= 2, `too many >15 mi jumps: ${jumpsOver15Miles}`);
+
+  const start = { lat: 34.76, lng: -83.07 };
+  const end = { lat: 34.95, lng: -82.21 };
+  const bounded = await generate(properties, {
+    houses_per_route: 1000,
+    start_location: start,
+    end_location: end,
+    route_origin_mode: 'current_to_home',
+  });
+  assert.ok(approxMiles(start, bounded.routes[0].properties[0]) < 6);
+  assert.ok(approxMiles(bounded.routes[0].properties.at(-1), end) < 6);
 });

@@ -150,6 +150,19 @@ function calculateDistanceFast(lat1, lng1, lat2, lng2) {
     return Math.sqrt(x * x + y * y) * 69; // rough miles
 }
 
+function indexKnockActivityLogs(logs) {
+    const indexed = new Map();
+    if (!Array.isArray(logs)) return indexed;
+    for (let i = 0; i < logs.length; i += 1) {
+        const log = logs[i];
+        if (!isKnockActivityLog(log) || !log?.address_hash) continue;
+        const bucket = indexed.get(log.address_hash);
+        if (bucket) bucket.push(log);
+        else indexed.set(log.address_hash, [log]);
+    }
+    return indexed;
+}
+
 /**
  * Advanced Property Scoring Engine 3.0
  * Factors: Equity, Recent Sales (Activity), Property Type, Contact Frequency
@@ -220,10 +233,19 @@ export function scoreProperty(property, logs = [], neighborhoodStats = {}, learn
 
     // 5. Contact Frequency (Avoid Burnout, optimize 'when to knock')
     // Support legacy_hash alias for interaction log lookups
-    if (logs && logs.length > 0) {
+    if (logs) {
         const propHash = property.address_hash || property.id;
         const legacyHash = property.legacy_hash;
-        const myLogs = logs.filter(l => isKnockActivityLog(l) && (l.address_hash === propHash || (legacyHash && l.address_hash === legacyHash)));
+        let myLogs = [];
+        if (logs instanceof Map) {
+            const primaryLogs = propHash ? logs.get(propHash) : null;
+            const legacyLogs = legacyHash && legacyHash !== propHash ? logs.get(legacyHash) : null;
+            if (primaryLogs && legacyLogs) myLogs = [...primaryLogs, ...legacyLogs];
+            else if (primaryLogs) myLogs = primaryLogs;
+            else if (legacyLogs) myLogs = legacyLogs;
+        } else if (logs.length > 0) {
+            myLogs = logs.filter(l => isKnockActivityLog(l) && (l.address_hash === propHash || (legacyHash && l.address_hash === legacyHash)));
+        }
 
         // Optimize for feedback from finished routes
         if (myLogs.length > 3) {
@@ -782,6 +804,7 @@ export function generateOptimizedRoutes(
         });
 
         const propensityMap = batchScoreProperties(eligible, allLogs, learnedWeights);
+        const knockLogsByHash = indexKnockActivityLogs(allLogs);
 
         scored = eligible.map(p => {
             const hash = p.address_hash || p.id;
@@ -790,7 +813,7 @@ export function generateOptimizedRoutes(
             return {
                 ...p,
                 propensity,
-                score: scoreProperty(p, allLogs, neighborhoodStats, learnedWeights),
+                score: scoreProperty(p, knockLogsByHash, neighborhoodStats, learnedWeights),
             };
         });
     }
@@ -1260,19 +1283,10 @@ function orderStreetsByNearestNeighbor(streetGroups, startLocation) {
         return { name, lat, lng };
     });
 
-    // For very large street counts, use a simple lat/lng sort instead of O(n²) NN
     if (centroids.length > 500) {
-        console.log(`[routeOptimizer] ${centroids.length} streets — using spatial sort (fast path)`);
-        // Sort by a space-filling curve approximation (interleaved lat+lng)
-        centroids.sort((a, b) => {
-            const cellSize = 0.01; // ~0.7 miles
-            const rowA = Math.floor(a.lat / cellSize);
-            const rowB = Math.floor(b.lat / cellSize);
-            if (rowA !== rowB) return rowA - rowB;
-            // Boustrophedon: alternate lng direction per row
-            return rowA % 2 === 0 ? a.lng - b.lng : b.lng - a.lng;
-        });
-        return centroids.map(c => c.name);
+        return optimizeRouteWithBounds(centroids, {
+            startLocation: isValidRoutePoint(startLocation) ? startLocation : null,
+        }).map(c => c.name);
     }
 
     // Nearest neighbor from start
@@ -1820,39 +1834,6 @@ function optimizeStreetBlockOrder(blocks, startLocation = null, endLocation = nu
         first.key,
         second.key
     ));
-    if (stableBlocks.length > 500) {
-        const cellSize = 0.01;
-        const spatiallySorted = [...stableBlocks].sort((first, second) => {
-            const firstRow = Math.floor(Number(first.lat) / cellSize);
-            const secondRow = Math.floor(Number(second.lat) / cellSize);
-            if (firstRow !== secondRow) return firstRow - secondRow;
-            if (Number(first.lng) !== Number(second.lng)) {
-                return firstRow % 2 === 0
-                    ? Number(first.lng) - Number(second.lng)
-                    : Number(second.lng) - Number(first.lng);
-            }
-            return compareStableKeys(first.key, second.key);
-        });
-        const reversed = [...spatiallySorted].reverse();
-        const seeded = streetBlockOrderCost(
-            reversed,
-            startLocation,
-            endLocation,
-            false,
-            routingContext
-        ) + 0.000001 < streetBlockOrderCost(
-            spatiallySorted,
-            startLocation,
-            endLocation,
-            false,
-            routingContext
-        )
-            ? reversed
-            : spatiallySorted;
-        // The row-bucket spatial sort is only a seed. Shipping it raw is what
-        // left very large routes with no distance-aware ordering at all.
-        return refineStreetBlockOrder(seeded, startLocation, endLocation, routingContext);
-    }
     let ordered = typeof routingContext?.distanceBetween === 'function'
         ? contextAwareNearestNeighbor(
             stableBlocks,
@@ -1863,8 +1844,7 @@ function optimizeStreetBlockOrder(blocks, startLocation = null, endLocation = nu
         : optimizeRouteWithBounds(stableBlocks, {
             startLocation: isValidRoutePoint(startLocation) ? startLocation : null,
             endLocation: isValidRoutePoint(endLocation) ? endLocation : null,
-            max2OptPasses: 20,
-            max2OptStops: 300
+            max2OptPasses: 20
         });
 
     // Refinement now runs at every scale. The previous 40/120-block limit meant
@@ -2161,6 +2141,12 @@ export function optimizeRouteByDistance(properties, startLocation = null, endLoc
 
     if (isValidRoutePoint(endLocation)) {
         return reviewNeighborhoodOrder(optimizeRouteWithBounds(properties, { startLocation, endLocation }), startLocation, endLocation, routingContext, { originalOrder: properties });
+    }
+    if (properties.length > 300) {
+        const ordered = optimizeRouteWithBounds(properties, {
+            startLocation: isValidRoutePoint(startLocation) ? startLocation : null,
+        });
+        return reviewNeighborhoodOrder(ordered, startLocation, endLocation, routingContext, { originalOrder: properties });
     }
 
     // Build working copy

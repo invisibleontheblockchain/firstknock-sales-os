@@ -6,6 +6,8 @@
 // subdivision accesses stay atomic, and only whole blocks are reordered or
 // reversed. That invariant is what keeps generated routes walkable.
 
+import { optimizeRouteWithBounds } from './routeBounds.js';
+
 export function isValidPoint(point) {
     if (!point || point.lat === null || point.lat === undefined || point.lat === '' || point.lng === null || point.lng === undefined || point.lng === '') {
         return false;
@@ -345,27 +347,15 @@ export function createContinuityOptimizer(distanceFn = haversineMiles) {
     function optimizeBlockOrder(blocks, startLocation = null, endLocation = null) {
         if (blocks.length <= 1) return [...blocks];
         if (blocks.length > 500) {
-            const cellSize = 0.01;
-            const spatiallySorted = [...blocks].sort((left, right) => {
-                const leftValid = isValidPoint(left);
-                const rightValid = isValidPoint(right);
-                if (leftValid !== rightValid) return leftValid ? -1 : 1;
-                if (!leftValid) return compareText(left.key, right.key);
-                const leftRow = Math.floor(Number(left.lat) / cellSize);
-                const rightRow = Math.floor(Number(right.lat) / cellSize);
-                if (leftRow !== rightRow) return leftRow - rightRow;
-                if (Number(left.lng) !== Number(right.lng)) {
-                    return leftRow % 2 === 0
-                        ? Number(left.lng) - Number(right.lng)
-                        : Number(right.lng) - Number(left.lng);
-                }
-                return compareText(left.key, right.key);
-            });
-            const reversed = [...spatiallySorted].reverse();
-            return blockPathCost(reversed, startLocation, endLocation) + 0.000001
-                < blockPathCost(spatiallySorted, startLocation, endLocation)
-                ? reversed
-                : spatiallySorted;
+            const validBlocks = blocks.filter(isValidPoint).sort(compareBlockPosition);
+            const invalidBlocks = blocks.filter((block) => !isValidPoint(block)).sort(compareBlockPosition);
+            const orderedValid = validBlocks.length > 1
+                ? optimizeRouteWithBounds(validBlocks, {
+                    startLocation: isValidPoint(startLocation) ? startLocation : null,
+                    endLocation: isValidPoint(endLocation) ? endLocation : null
+                })
+                : validBlocks;
+            return [...orderedValid, ...invalidBlocks];
         }
         const remaining = [...blocks].sort(compareBlockPosition);
         const ordered = [];
